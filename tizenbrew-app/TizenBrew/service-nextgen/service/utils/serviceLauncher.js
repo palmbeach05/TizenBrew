@@ -3,19 +3,47 @@
 const vm = require('vm');
 const fetch = require('node-fetch');
 const logBus = require('./logBus.js');
+const { buildModuleFileUrl, getFetchOptions } = require('./moduleSource.js');
+
+function getServiceFileUrl(mdl) {
+    const fullName = mdl.versionedFullName || mdl.fullName;
+    const sourceMode = mdl.sourceMode || 'cdn';
+    const serviceFile = mdl.serviceFile || '';
+    const url = buildModuleFileUrl(fullName, sourceMode, serviceFile);
+    logBus.log('DEBUG', 'service-launcher', 'fetching service from: ' + url);
+    return url;
+}
 
 function startService(mdl, services) {
-    let sandbox = {};
+    if (!mdl || !mdl.fullName || !mdl.serviceFile) {
+        return;
+    }
+
+    // Prevent launching duplicate concurrent fetches for the same service
+    const existing = services.get(mdl.fullName);
+    if (existing && (existing.isLoading || !existing.hasCrashed)) {
+        return;
+    }
+
+    services.set(mdl.fullName, {
+        context: null,
+        isLoading: true,
+        hasCrashed: false,
+        error: null
+    });
+
+    const sandbox = {};
+    const disAllowed = ['services', 'module', 'global', 'inDebug', 'currentClient', 'currentModule'];
 
     Object.getOwnPropertyNames(global).forEach(prop => {
-        const disAllowed = ['services', 'module', 'global', 'inDebug', 'currentClient', 'currentModule'];
-        // Node.js v4.4.3 does not have Array.prototype.includes...
+        // Node.js v4.4.3 does not have Array.prototype.includes
         if (disAllowed.indexOf(prop) >= 0) return;
         sandbox[prop] = global[prop];
     });
 
     sandbox['require'] = require;
     sandbox['tizen'] = global.tizen;
+    sandbox['module'] = { exports: {} };
 
     // Route module service console.* through logBus so remote logging captures them
     const _moduleName = mdl.name;
@@ -25,87 +53,48 @@ function startService(mdl, services) {
         warn:  function() { var msg = Array.prototype.slice.call(arguments).join(' '); logBus.log('WARN',  'module:' + _moduleName, msg); console.warn.apply(console, arguments); },
         error: function() { var msg = Array.prototype.slice.call(arguments).join(' '); logBus.log('ERROR', 'module:' + _moduleName, msg); console.error.apply(console, arguments); }
     };
-    sandbox['module'] = { exports: {} };
 
-    // Strip jsDelivr prefixes to get clean GitHub user/repo
-    function getGitHubRepo(name) {
-        if (name.startsWith('gh/')) return name.substring(3);
-        if (name.startsWith('npm/')) return null;
-        return name;
-    }
+    const fetchUrl = getServiceFileUrl(mdl);
 
-    // Construct service file fetch URL, respecting sourceMode
-    let fetchUrl;
-    const sourceMode = mdl.sourceMode || 'cdn';
-    const cleanName = mdl.versionedFullName || mdl.fullName;
-    if (cleanName.includes('@')) {
-        const [rawRepo, tag] = cleanName.split('@');
-        const repo = getGitHubRepo(rawRepo);
-        if (repo) {
-            // GitHub module
-            if (sourceMode === 'direct') {
-                fetchUrl = `https://raw.githubusercontent.com/${repo}/${tag}/${mdl.serviceFile}`;
-            } else {
-                fetchUrl = `https://cdn.jsdelivr.net/gh/${repo}@${tag}/${mdl.serviceFile}`;
-            }
-        } else {
-            // npm module — strip "npm/" prefix to get bare package name+version
-            const pkgAndVersion = cleanName.substring('npm/'.length);
-            if (sourceMode === 'direct') {
-                fetchUrl = `https://unpkg.com/${pkgAndVersion}/${mdl.serviceFile}`;
-            } else {
-                fetchUrl = `https://cdn.jsdelivr.net/${cleanName}/${mdl.serviceFile}`;
-            }
-        }
-    } else {
-        const repo = getGitHubRepo(cleanName);
-        if (repo) {
-            if (sourceMode === 'direct') {
-                fetchUrl = `https://raw.githubusercontent.com/${repo}/main/${mdl.serviceFile}`;
-            } else {
-                fetchUrl = `https://cdn.jsdelivr.net/gh/${repo}@main/${mdl.serviceFile}`;
-            }
-        } else {
-            const pkgName = cleanName.substring('npm/'.length);
-            if (sourceMode === 'direct') {
-                fetchUrl = `https://unpkg.com/${pkgName}/${mdl.serviceFile}`;
-            } else {
-                fetchUrl = `https://cdn.jsdelivr.net/${cleanName}/${mdl.serviceFile}`;
-            }
-        }
-    }
-    // Append cache buster
-    fetchUrl += `?v=${Date.now()}`;
-    logBus.log('DEBUG', 'service-launcher', 'fetching service from: ' + fetchUrl.split('?')[0]);
-
-    fetch(fetchUrl)
-        .then(res => res.text())
+    fetch(fetchUrl, getFetchOptions(10000, true))
+        .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.text();
+        })
         .then(script => {
+            const ctx = vm.createContext(sandbox);
             services.set(mdl.fullName, {
-                context: vm.createContext(sandbox),
+                context: ctx,
+                isLoading: false,
                 hasCrashed: false,
                 error: null
             });
 
             try {
-                vm.runInContext(script, services.get(mdl.fullName).context);
+                vm.runInContext(script, ctx);
             } catch (e) {
-                services.get(mdl.fullName).hasCrashed = true;
-                services.get(mdl.fullName).error = e;
+                console.error(`Service ${mdl.fullName} crashed:`, e && e.message ? e.message : e);
+                logBus.log('ERROR', 'service-launcher', 'Service ' + mdl.fullName + ' crashed: ' + (e && e.message ? e.message : e));
+                services.set(mdl.fullName, {
+                    context: ctx,
+                    isLoading: false,
+                    hasCrashed: true,
+                    error: e && e.message ? e.message : String(e)
+                });
             }
         })
         .catch(e => {
-            if (services.has(mdl.fullName)) {
-                services.get(mdl.fullName).hasCrashed = true;
-                services.get(mdl.fullName).error = e;
-            } else {
-                services.set(mdl.fullName, {
-                    context: null,
-                    hasCrashed: true,
-                    error: e
-                });
-            }
+            const message = e && e.message ? e.message : String(e);
+            console.error(`Failed to fetch service ${mdl.fullName}:`, message);
+            logBus.log('ERROR', 'service-launcher', 'Failed to fetch service ' + mdl.fullName + ': ' + message);
+            services.set(mdl.fullName, {
+                context: null,
+                isLoading: false,
+                hasCrashed: true,
+                error: message
+            });
         });
 }
 
 module.exports = startService;
+module.exports.getServiceFileUrl = getServiceFileUrl;

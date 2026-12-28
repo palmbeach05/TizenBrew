@@ -1,5 +1,40 @@
 "use strict";
 
+const http = require('http');
+const https = require('https');
+
+// Samsung TV ships with an outdated Node.js/OpenSSL CA bundle that cannot
+// verify certificates from raw.githubusercontent.com and some CDNs (e.g.
+// jsdelivr). rejectUnauthorized: false bypasses cert verification so fetches
+// to trusted module URLs actually complete on old Tizen devices.
+const httpAgent = new http.Agent({ keepAlive: true });
+const httpsAgent = new https.Agent({
+    keepAlive: true,
+    rejectUnauthorized: false
+});
+
+function getAgent(parsedUrl) {
+    if (parsedUrl && parsedUrl.protocol === 'http:') {
+        return httpAgent;
+    }
+    return httpsAgent;
+}
+
+function getFetchOptions(timeoutMs, cacheBust) {
+    const timeout = typeof timeoutMs === 'number' ? timeoutMs : 8000;
+    const opts = {
+        agent: getAgent,
+        timeout: timeout
+    };
+    if (cacheBust) {
+        opts.headers = {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache'
+        };
+    }
+    return opts;
+}
+
 function parseModule(fullName) {
     const firstSlash = fullName.indexOf('/');
     if (firstSlash === -1) return { type: '', name: fullName, branch: null };
@@ -92,4 +127,4 @@ function buildModuleFileUrl(fullName, sourceMode, filePath, branch) {
     return `https://cdn.jsdelivr.net/${fullName}/${normalizedPath}`;
 }
 
-module.exports = { parseModule, getPackageJsonUrls, buildModuleFileUrl };
+module.exports = { parseModule, getPackageJsonUrls, buildModuleFileUrl, getFetchOptions, getAgent };

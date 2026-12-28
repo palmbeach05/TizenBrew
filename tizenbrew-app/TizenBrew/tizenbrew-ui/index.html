@@ -3,9 +3,9 @@
 
 <head>
   <meta charset="UTF-8" />
-  <link rel="icon" type="image/svg+xml" href="/vite.svg" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>TizenBrew</title>
+  <style>html,body,#app{background-color:#080d18;color:#f1f5f9;margin:0;padding:0;height:100%;width:100%;overflow:hidden;}</style>
   <script>
     (function () {
       var script = document.createElement('script');
@@ -21,6 +21,8 @@
       document.head.appendChild(script);
     })();
   </script>
+  <!-- Safe Mode & recovery updater watchdog (MiloMatic fork). Must load before the app bundle. -->
+  <script type="text/javascript" src="/tizenbrew-ui/dist/recovery.js"></script>
 </head>
 
 <body>

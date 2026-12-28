@@ -1,3 +1,13 @@
+> **Merged build (v2.3.0).** This repo is KrX3D/TizenBrew v2.2.117 with the startup, relaunch and Safe Mode fixes from MiloMatic/TizenBrew v2.1.3 added on top.
+>
+> What comes from KrX3D: module source mode (direct `raw.githubusercontent.com` + `unpkg`), CDN fallback, error overlay, remote logging, logs page, Tizen App Manager installs.
+>
+> What comes from MiloMatic: service start guard, single WebSocket with in-place reconnect (no page reload loops), SDB/CDP relaunch state machine with watchdog, config/module disk cache, atomic config writes, self-updater over SDB, Safe Mode recovery console (`recovery.js`), classic-only legacy UI bundle.
+>
+> **Install:** in Tizen App Manager, add the repo `palmbeach05/TizenBrew` and install the latest release. The release `.wgt` is unsigned; Tizen 7+ TVs re-sign it with your Samsung certificate on install.
+>
+> The in-app updater checks releases in `palmbeach05/TizenBrew`.
+
 # 🍺 TizenBrew
 
 <p align="center">

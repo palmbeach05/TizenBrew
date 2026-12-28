@@ -1,11 +1,26 @@
+"use strict";
+
 class Connection {
     constructor(connection) {
         this.connection = connection;
         this.isReady = false;
     }
 
+    isOpen() {
+        return Boolean(this.connection && this.connection.readyState === 1);
+    }
+
     send(data) {
-        this.connection.send(JSON.stringify(data));
+        if (!this.isOpen()) {
+            return false;
+        }
+        try {
+            this.connection.send(JSON.stringify(data));
+            return true;
+        } catch (e) {
+            console.error('WebSocket send failed:', e && e.message ? e.message : e);
+            return false;
+        }
     }
 
     Event(event, payload) {
@@ -37,7 +52,11 @@ const Events = {
     GetGlobalSourceMode: 16,
     SetGlobalSourceMode: 17,
     WebApisPath: 20,
-    WebApisCode: 21
+    WebApisCode: 21,
+    // Safe Mode recovery updater (was 11/12 in the MiloMatic fork; those numbers
+    // are taken by the config events above in the KrX3D fork)
+    CheckUpdate: 22,
+    InstallUpdate: 23
 };
 
 module.exports = {

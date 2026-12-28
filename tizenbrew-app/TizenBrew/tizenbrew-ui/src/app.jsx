@@ -96,10 +96,9 @@ export default function App() {
   }, [headerRef]);
 
   useEffect(() => {
-    if (!window.setClient) {
-      startService(context);
-      window.setClient = true;
-    }
+    const client = new Client(context);
+    context.dispatch({ type: 'SET_CLIENT', payload: client });
+    return () => { client.destroy(); };
   }, []);
 
 
@@ -133,45 +132,4 @@ export default function App() {
       </LocationProvider>
     </ErrorBoundary>
   );
-}
-
-
-function startService(context) {
-  const testWS = new WebSocket('ws://localhost:8081');
-
-  testWS.onerror = () => {
-    const pkgId = tizen.application.getCurrentApplication().appInfo.packageId;
-
-    const serviceId = pkgId + ".StandaloneService";
-
-    tizen.application.launchAppControl(
-      new tizen.ApplicationControl("http://tizen.org/appcontrol/operation/service"),
-      serviceId,
-      function () {
-        context.dispatch({
-          type: 'SET_STATE',
-          payload: 'service.started'
-        });
-
-        window.location.reload();
-      },
-      function (e) {
-        alert("Launch Service failed: " + e.message);
-      }
-    );
-  }
-
-  testWS.onopen = () => {
-    testWS.close();
-    context.dispatch({
-      type: 'SET_STATE',
-      payload: 'service.alreadyRunning'
-    });
-
-    context.dispatch({
-      type: 'SET_CLIENT',
-      payload: new Client(context)
-    });
-
-  }
 }

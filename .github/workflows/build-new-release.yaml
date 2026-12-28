@@ -1,201 +1,77 @@
-name: Build TizenBrew Standalone Application and Release
+name: Build TizenBrew (KrX3D + MiloMatic merge) and publish release
 
 on:
   push:
-    tags:
-      - 'v*.*.*'
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      release_version:
-        description: 'Release version/tag name (e.g. v1.2.3)'
-        required: false
-      publish_release:
-        description: 'Publish a GitHub Release'
-        required: false
-        default: false
-        type: boolean
 
-env:
-  TIZEN_STUDIO_VER: 5.6
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Clone repo
+      - name: Checkout repo
         uses: actions/checkout@v4
+
+      - name: Read version from config.xml
+        run: |
+          APP_VERSION=$(grep '<widget' tizenbrew-app/TizenBrew/config.xml | grep -oP '(?<=version=")[^"]+')
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "Building v${APP_VERSION}"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
         with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      # ── Only bump version + create tag on branch pushes ─────────────────
-      # On tag pushes the version is already bumped — skip to avoid loop.
-      # On manual dispatch with a release_version, also skip the bump.
-      - name: Bump version and push tag
-        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
-        run: |
-          CURRENT=$(grep '<widget' tizenbrew-app/TizenBrew/config.xml | grep -oP '(?<=version=")[^"]+')
-          echo "Current version: $CURRENT"
-          MAJOR=$(echo $CURRENT | cut -d. -f1)
-          MINOR=$(echo $CURRENT | cut -d. -f2)
-          PATCH=$(echo $CURRENT | cut -d. -f3)
-          NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
-          echo "New version: $NEW_VERSION"
-          echo "RELEASE_VERSION=v${NEW_VERSION}" >> $GITHUB_ENV
-          echo "APP_VERSION=${NEW_VERSION}" >> $GITHUB_ENV
-
-          sed -i "/<widget/s/version=\"${CURRENT}\"/version=\"${NEW_VERSION}\"/" tizenbrew-app/TizenBrew/config.xml
-
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-          git add tizenbrew-app/TizenBrew/config.xml
-          # [skip ci] prevents this commit from re-triggering the workflow
-          git commit -m "chore: bump version to v${NEW_VERSION} [skip ci]"
-          git push origin HEAD
-
-          git tag "v${NEW_VERSION}"
-          git push origin "v${NEW_VERSION}"
-
-      # ── On tag push, derive version from the tag ─────────────────────────
-      - name: Set version from tag
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-        run: |
-          RELEASE_VERSION="${GITHUB_REF#refs/tags/}"
-          echo "RELEASE_VERSION=$RELEASE_VERSION" >> $GITHUB_ENV
-          echo "APP_VERSION=${RELEASE_VERSION#v}" >> $GITHUB_ENV
-
-      # ── On manual dispatch ───────────────────────────────────────────────
-      - name: Set version from manual input
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          if [ -n "${{ github.event.inputs.release_version }}" ]; then
-            RELEASE_VERSION="${{ github.event.inputs.release_version }}"
-          else
-            CURRENT=$(grep '<widget' tizenbrew-app/TizenBrew/config.xml | grep -oP '(?<=version=")[^"]+')
-            RELEASE_VERSION="v${CURRENT}"
-          fi
-          echo "RELEASE_VERSION=$RELEASE_VERSION" >> $GITHUB_ENV
-          echo "APP_VERSION=${RELEASE_VERSION#v}" >> $GITHUB_ENV
-
-      - name: Determine source branch for release notes
-        run: |
-          BRANCH=$(git for-each-ref --format='%(refname:short)' refs/remotes/origin --contains "$GITHUB_SHA" | sed 's#^origin/##' | grep -v '^HEAD$' | head -n1)
-          if [ -z "$BRANCH" ]; then
-            BRANCH="unknown (tag build)"
-          fi
-          echo "SOURCE_BRANCH=$BRANCH" >> $GITHUB_ENV
-
-      - name: Determine app metadata for release notes
-        run: |
-          APP_ID=$(sed -n 's/.*<tizen:application[^>]*id="\([^"]*\)".*/\1/p' tizenbrew-app/TizenBrew/config.xml | head -n1)
-          APP_NAME=$(echo "$APP_ID" | sed -n 's/^[^.]*\.\(.*\)$/\1/p')
-          if [ -z "$APP_ID" ]; then APP_ID="unknown"; fi
-          if [ -z "$APP_NAME" ]; then APP_NAME="unknown"; fi
-          echo "APP_ID=$APP_ID" >> $GITHUB_ENV
-          echo "APP_NAME=$APP_NAME" >> $GITHUB_ENV
-
-      - name: Install modules and transpile service
-        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service
-        run: |
-          sudo apt install -y expect zip coreutils
-          sudo curl -Lo /usr/bin/ldid https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_linux_x86_64
-          sudo chmod a+rwx /usr/bin/ldid
-          npm install
-          npm install -g @vercel/ncc wgt-to-usb pkg
-          npx babel . --out-dir transpiled --copy-files
-          rm -r node_modules
+          node-version: '20'
 
       - name: Build service
-        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service/transpiled
+        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service
         run: |
-          ncc build index.js -o ../dist
-          rm -r node_modules
+          npm install
+          npx babel . --out-dir transpiled --copy-files --ignore "dist,transpiled"
+          rm -rf node_modules
+          cd transpiled
+          npx -y @vercel/ncc build index.js -o ../dist
+          cd ..
+          rm -rf transpiled
 
       - name: Build UI
         working-directory: tizenbrew-app/TizenBrew/tizenbrew-ui
         run: |
           npm install --force
           npm run build
-          rm -r node_modules
+          rm -rf node_modules
+          ls -la dist
 
-      - name: Clean up transpiled files
-        working-directory: tizenbrew-app/TizenBrew/service-nextgen/service
+      - name: Package unsigned .wgt
         run: |
-          rm -r transpiled
+          mkdir -p release
+          cd tizenbrew-app/TizenBrew
+          zip -r -q ../../release/TizenBrewStandalone.wgt \
+            config.xml \
+            icon.png \
+            tizenbrew-ui/dist \
+            service-nextgen/service/dist
+          cd ../..
+          ls -la release
+          unzip -l release/TizenBrewStandalone.wgt | head -25
 
-      - name: Download Tizen-Studio
-        run: |
-          curl -o tizen-installer "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
-
-      - name: Install Tizen-Studio
-        run: |
-          chmod +x tizen-installer
-          ./tizen-installer --accept-license "${GITHUB_WORKSPACE}/tizen-studio"
-          rm ./tizen-installer
-          echo 'export PATH=$PATH:${GITHUB_WORKSPACE}/tizen-studio/tools/ide/bin' >> .bashrc
-
-      - name: Prepare Tizen Certificate
-        run: |
-          mkdir -p "${GITHUB_WORKSPACE}/tizen-studio-data/keystore/author/"
-          echo "${{ secrets.TIZEN_AUTHOR_KEY }}" | base64 -d > "${GITHUB_WORKSPACE}/tizen-studio-data/keystore/author/tizenbrew-author.p12"
-          ./tizen-studio/tools/ide/bin/tizen cli-config "profiles.path=${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          cp .github/assets/profiles.xml "${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          sed -i "s|\$GITHUB_WORKSPACE|${GITHUB_WORKSPACE}|g" "${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          sed -i "s|\$KEY_PW|${{ secrets.TIZEN_AUTHOR_KEY_PW }}|g" "${GITHUB_WORKSPACE}/tizen-studio-data/profile/profiles.xml"
-          chmod 755 "./tizen-studio-data/profile/profiles.xml"
-
-      - name: Build TizenBrew
-        working-directory: tizenbrew-app/TizenBrew
-        run: |
-          ${GITHUB_WORKSPACE}/tizen-studio/tools/ide/bin/tizen build-web -e ".*" -e "node_modules/*" -e "package*.json" -e "yarn.lock"
-
-      - name: Package TizenBrew for Old Tizen
-        env:
-          PASSWORD: ${{ secrets.TIZEN_AUTHOR_KEY_PW }}
-          APP_PATH: tizenbrew-app/TizenBrew
-          CERT: TizenBrew-Old
-        run: |
-          expect ./package.exp
-          cat "${GITHUB_WORKSPACE}/tizen-studio-data/cli/logs/cli.log"
-          mv tizenbrew-app/TizenBrew/release/TizenBrewNextGeneration.wgt tizenbrew-app/TizenBrew/release/TizenBrewStandalone-Old.wgt
-
-      - name: Upload TizenBrew package artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
         with:
-          name: app-${{ github.sha }}-old.wgt
-          path: tizenbrew-app/TizenBrew/release/TizenBrewStandalone-Old.wgt
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: TizenBrew ${{ env.RELEASE_TAG }} (merged build)
+          overwrite_files: true
+          body: |
+            Merged build: KrX3D/TizenBrew v2.2.117 base + startup, relaunch and Safe Mode fixes from MiloMatic/TizenBrew v2.1.3.
 
-      - name: Generate changelog
-        run: |
-          LAST_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${RELEASE_VERSION}$" | head -n1 || true)
-          if [ -n "$LAST_TAG" ]; then
-            LOG=$(git log --pretty=format:"- %s (%h)" "${LAST_TAG}..HEAD")
-          else
-            LOG=$(git log -20 --pretty=format:"- %s (%h)")
-          fi
-          echo "# TizenBrew ${RELEASE_VERSION}" > release_notes.md
-          echo "" >> release_notes.md
-          echo "App version: ${APP_VERSION}" >> release_notes.md
-          echo "" >> release_notes.md
-          echo "## Changes" >> release_notes.md
-          echo "${LOG:-"- No commit changes found."}" >> release_notes.md
-          if [ -n "$LAST_TAG" ]; then
-            echo "" >> release_notes.md
-            echo "**Full changelog**: [$LAST_TAG → $RELEASE_VERSION](https://github.com/${{ github.repository }}/compare/${LAST_TAG}...${RELEASE_VERSION})" >> release_notes.md
-          fi
-          echo "" >> release_notes.md
-          echo "---" >> release_notes.md
-          echo "Built from branch: \`${{ env.SOURCE_BRANCH }}\`" >> release_notes.md
-          echo "Commit: \`${{ github.sha }}\`" >> release_notes.md
-          echo "TBI_METADATA: {\"appId\":\"${{ env.APP_ID }}\",\"appName\":\"${{ env.APP_NAME }}\"}" >> release_notes.md
+            Install with Tizen App Manager: add the repo `palmbeach05/TizenBrew` and install from this release.
+            The package is unsigned. Tizen 7+ TVs re-sign it with your Samsung certificate on install.
 
-      - name: Release TizenBrew
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ env.RELEASE_VERSION }}
-          name: TizenBrew ${{ env.RELEASE_VERSION }}
-          body_path: release_notes.md
+            TBI_METADATA: {"appId":"xvvl3S1bvH.TizenBrewStandalone","appName":"TizenBrewStandalone"}
           files: |
-            tizenbrew-app/TizenBrew/release/*
+            release/TizenBrewStandalone.wgt

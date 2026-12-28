@@ -9,6 +9,38 @@ const WebSocket = require('ws');
 const logBus = require('./logBus.js');
 
 const modulesCache = new Map();
+let activeCdpClient = null;
+
+function clearModulesCache(fullName) {
+    if (fullName) {
+        modulesCache.delete(fullName);
+    } else {
+        modulesCache.clear();
+    }
+}
+
+function closeActiveClient() {
+    if (activeCdpClient) {
+        const old = activeCdpClient;
+        activeCdpClient = null;
+        try {
+            old.close();
+        } catch (e) {}
+    }
+}
+
+function getActiveClient() {
+    return activeCdpClient;
+}
+
+function sendErrorToUI(clientConn, message) {
+    try {
+        const wsConn = clientConn && typeof clientConn.get === 'function' ? clientConn.get('wsConn') : null;
+        if (wsConn && typeof wsConn.send === 'function') {
+            wsConn.send(wsConn.Event(Events.Error, message));
+        }
+    } catch (e) {}
+}
 
 // Samsung TV ships with an outdated Node.js/OpenSSL CA bundle that cannot
 // verify certificates from raw.githubusercontent.com and some CDNs (e.g.
@@ -112,8 +144,13 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
         inDebug.tizenDebug = true;
     }
     logBus.log('DEBUG', 'cdp', 'startDebugging called on port ' + port + ' for ' + (mdl.name || '(none)'));
+
+    // Alternate between the TV IP and 127.0.0.1 if one host fails to connect
+    const primaryHost = (ip && ip !== '0.0.0.0' && ip !== 'null' && ip !== 'undefined') ? ip : '127.0.0.1';
+    const targetHost = (primaryHost !== '127.0.0.1' && attempts % 2 === 0) ? '127.0.0.1' : primaryHost;
+
     try {
-        CDP({ port, host: ip, local: true }, (client) => {
+        CDP({ port, host: targetHost, local: true }, (client) => {
             // By the time CDP calls back, a newer session may have been started.
             // Close this stale client immediately so it doesn't inject.
             if (!isAnotherApp && sessionId !== _activeSessionId) {
@@ -121,6 +158,11 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
                 client.close();
                 return;
             }
+            if (!isAnotherApp) {
+                closeActiveClient();
+                activeCdpClient = client;
+            }
+
             client.Runtime.enable();
             client.Debugger.enable();
 
@@ -336,10 +378,19 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
                 clearInterval(fallbackInterval);
                 contextHasBeenInjected = false;
                 scriptTagAttempted = false;
+                if (activeCdpClient === client) {
+                    activeCdpClient = null;
+                }
                 if (isAnotherApp) return;
+
+                // Do not clobber state when a newer debug session has already started
+                if (!isAnotherApp && sessionId && sessionId !== _activeSessionId) {
+                    return;
+                }
 
                 inDebug.tizenDebug = false;
                 inDebug.webDebug   = false;
+                inDebug.appDebug   = false;
                 inDebug.rwiDebug   = false;
 
                 mdl.fullName      = '';
@@ -350,6 +401,8 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
                 mdl.serviceFile   = '';
                 mdl.mainFile      = '';
                 mdl.sourceMode    = '';
+                mdl.versionedFullName = '';
+                mdl.evaluateScriptOnDocumentStart = false;
             });
 
             if (!isAnotherApp) {
@@ -378,26 +431,40 @@ function startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appCon
             if (!isAnotherApp) inDebug.webDebug = true;
             appControlData = null;
         }).on('error', (err) => {
-            if (attempts >= 15) {
+            if (!isAnotherApp && sessionId && sessionId !== _activeSessionId) {
+                return;
+            }
+            if (attempts >= 25) {
+                logBus.log('ERROR', 'cdp', 'CDP failed after max attempts: ' + (err && err.message ? err.message : err));
                 if (!isAnotherApp) {
-                    clientConn.send(clientConn.Event(Events.Error, 'Failed to connect to the debugger'));
+                    sendErrorToUI(clientConn, 'Failed to connect to the debugger');
                     inDebug.tizenDebug = false;
+                    inDebug.webDebug = false;
+                    inDebug.appDebug = false;
+                    inDebug.rwiDebug = false;
                     return;
                 } else return;
             }
             attempts++;
-            setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts, sessionId), 750);
+            const retryDelay = attempts <= 12 ? 300 : 500;
+            setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts, sessionId), retryDelay);
         });
     } catch (e) {
-        if (attempts >= 15) {
+        if (!isAnotherApp && sessionId && sessionId !== _activeSessionId) {
+            return;
+        }
+        if (attempts >= 25) {
             if (!isAnotherApp) {
-                clientConn.send(clientConn.Event(Events.Error, 'Failed to connect to the debugger'));
+                sendErrorToUI(clientConn, 'Failed to connect to the debugger');
                 inDebug.tizenDebug = false;
+                inDebug.webDebug = false;
+                inDebug.appDebug = false;
+                inDebug.rwiDebug = false;
                 return;
             } else return;
         }
         attempts++;
-        setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts, sessionId), 750);
+        setTimeout(() => startDebugging(port, queuedEvents, clientConn, ip, mdl, inDebug, appControlData, isAnotherApp, attempts, sessionId), 500);
         return;
     }
 }
@@ -421,4 +488,8 @@ function setWebApisPath() {}
 function setWebApisCode() {}
 function getWebApisCode() { return null; }
 
-module.exports = { startDebugging, setWebApisPath, setWebApisCode, getWebApisCode };
+startDebugging.clearModulesCache = clearModulesCache;
+startDebugging.closeActiveClient = closeActiveClient;
+startDebugging.getActiveClient = getActiveClient;
+
+module.exports = { startDebugging, setWebApisPath, setWebApisCode, getWebApisCode, clearModulesCache, closeActiveClient, getActiveClient };
