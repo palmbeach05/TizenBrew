@@ -70,12 +70,15 @@ jobs:
 
             Changes in this build:
             - Renamed back to TizenBrew.
+            - Module scripts wait for the YouTube page DOM, then TizenBrew checks that the script started and retries or shows an error overlay if not.
+            - TizenBrew no longer closes itself at startup for debug mode. It relaunches in debug mode only when you open a mod module.
+            - If the debug relaunch fails, TizenBrew reopens in normal mode.
+            - Back does not leave the Add Module page while you type in the text box.
             - Debug relaunch is limited to once per 30 seconds, so the app does not close in a loop.
             - Module list retries and live updates, so modules load without pressing Refresh.
             - Longer wait before debug relaunch, and the app keeps trying to start and reach the service.
             - Module scripts are fetched fresh (no CDN cache) and the TizenTube userscript is injected as-is, with retries and a visible error overlay.
             - A mod module launched without debug mode relaunches in debug mode and then opens.
-            - Debug relaunch runs once per app start, so a WebSocket reconnect does not close the app.
             - Module services get a working `global` object.
             - The in-app updater checks releases in palmbeach05/TizenBrew.
 

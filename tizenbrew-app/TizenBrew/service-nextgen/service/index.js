@@ -343,6 +343,12 @@ module.exports.onStart = function () {
                         clearTimeout(debugSession.watchdogTimer);
                         debugSession.watchdogTimer = null;
                     }
+                    // Open TizenBrew again in normal mode so the TV does not sit on an empty screen.
+                    try {
+                        tizen.application.launch(appId, () => {}, () => {});
+                    } catch (e) {
+                        console.error('Failed to reopen TizenBrew after debug relaunch failure:', e && e.message ? e.message : e);
+                    }
                     const conn = getMainWsConn();
                     if (conn) {
                         conn.send({ type: Events.Error, payload: 'Failed to relaunch app in debug mode via SDB' });

@@ -74,6 +74,10 @@ function AppShell() {
             const activeTag = document.activeElement && document.activeElement.tagName;
             const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
 
+            // While the user types in a text box, let the TV keyboard handle
+            // all keys. Do not navigate back or close the app.
+            if (isTyping) return;
+
             // Arrow Up disables autolaunch
             if (e.keyCode === 38) {
                 window.shouldDisableAutoLaunch = true;

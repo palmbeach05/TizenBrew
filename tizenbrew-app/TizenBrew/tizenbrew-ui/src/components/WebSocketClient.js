@@ -406,16 +406,11 @@ class Client {
                     payload: normalizedPayload
                 });
 
-                // Try the debug relaunch only once per app start. On a WebSocket
-                // reconnect, do not close the app again; just load the modules.
-                if (!this.relaunchTried && this.shouldRelaunchInDebug(normalizedPayload)) {
-                    this.relaunchTried = true;
-                    this.canLaunchRetryCount = 0;
-                    this.send({ type: Events.CanLaunchInDebug });
-                } else {
-                    this.modulesRetryCount = 0;
-                    this.send({ type: Events.GetModules });
-                }
+                // Do not close the app at startup to turn on debug mode.
+                // Load the modules now. The app relaunches in debug mode only
+                // when the user opens a module that needs the debugger.
+                this.modulesRetryCount = 0;
+                this.send({ type: Events.GetModules });
 
                 break;
             }
@@ -455,6 +450,7 @@ class Client {
                                 disappear: false
                             }
                         });
+                        this.send({ type: Events.GetModules });
                     }
                 } else {
                     // Handled configuration error (Developer Mode / Host PC IP not set to 127.0.0.1).

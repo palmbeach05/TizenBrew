@@ -10,6 +10,10 @@ const modulesCache = new Map();
 let activeCdpClient = null;
 let activeCdpSessionId = 0;
 
+function delay(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 function clearModulesCache(fullName) {
     if (fullName) {
         modulesCache.delete(fullName);
@@ -266,6 +270,7 @@ function startDebugging(options, attempts) {
             let injectedLaunchId = 0;
             let injectionAttempts = 0;
             let fallbackTimer = null;
+            let mainContextId = null;
 
             const resetInjectionForNewLaunch = () => {
                 const launchId = mdl.launchId || 0;
@@ -279,9 +284,57 @@ function startDebugging(options, attempts) {
 
             const isInjectionContext = (ctx) => {
                 if (!ctx || typeof ctx.id === 'undefined') return false;
-                const aux = ctx.auxData;
-                if (aux && aux.isDefault === false) return false;
+                const aux = ctx.auxData || {};
+                if (aux.isDefault === false) return false;
                 return true;
+            };
+
+            const evaluateInPage = (expression, contextId, returnByValue) => {
+                const run = (ctxId) => {
+                    const params = { expression: expression };
+                    if (returnByValue) params.returnByValue = true;
+                    if (typeof ctxId === 'number' && ctxId >= 0) params.contextId = ctxId;
+                    return Promise.resolve().then(() => client.Runtime.evaluate(params));
+                };
+                const ctxId = (typeof contextId === 'number') ? contextId : mainContextId;
+                return run(ctxId).catch(err => {
+                    const msg = err && err.message ? err.message : String(err);
+                    // The page navigated and the old context is gone. Use the
+                    // current default context instead.
+                    if (ctxId !== null && /context/i.test(msg)) {
+                        if (mainContextId === ctxId) mainContextId = null;
+                        return run(null);
+                    }
+                    throw err;
+                });
+            };
+
+            const PAGE_PROBE = "(function(){try{"
+                + "var np=false;try{np=String(JSON.parse).indexOf('[native code]')!==-1;}catch(e){}"
+                + "return JSON.stringify({"
+                + "href:String(location.href),"
+                + "ready:String(document.readyState||''),"
+                + "head:!!document.head,"
+                + "body:!!document.body,"
+                + "injected:!!window.__tbInjected,"
+                + "loaded:!!window.__tbScriptLoaded,"
+                + "nativeParse:np"
+                + "});}catch(e){return '';}})()";
+
+            const probePage = (contextId) => evaluateInPage(PAGE_PROBE, contextId, true)
+                .then(res => {
+                    const raw = res && res.result && res.result.value;
+                    if (!raw) return null;
+                    try {
+                        return JSON.parse(String(raw));
+                    } catch (e) {
+                        return null;
+                    }
+                });
+
+            const resetPageInjectionFlags = (contextId) => {
+                evaluateInPage("try{window.__tbInjected=false;window.__tbScriptLoaded=false;}catch(e){}", contextId, false)
+                    .catch(() => {});
             };
 
             const showLoadFailedOverlay = (contextId, message) => {
@@ -294,14 +347,14 @@ function startDebugging(options, attempts) {
                     + "var p=document.createElement('div');p.textContent=" + textLiteral + ";p.style.cssText='font-size:20px;color:#fda4af;margin-bottom:24px;max-width:80%;word-break:break-word;';"
                     + "var b=document.createElement('div');b.textContent='Press BACK to return.';b.style.cssText='font-size:18px;color:#94a3b8;';"
                     + "d.appendChild(h);d.appendChild(p);d.appendChild(b);"
-                    + "document.body.appendChild(d);"
+                    + "(document.body||document.documentElement).appendChild(d);"
                     + "}catch(e){}})()";
-                const params = { expression: expression };
-                if (typeof contextId !== 'undefined' && contextId !== null) params.contextId = contextId;
-                const evalRes = client.Runtime.evaluate(params);
-                if (evalRes && typeof evalRes.catch === 'function') evalRes.catch(() => {});
+                evaluateInPage(expression, contextId, false).catch(() => {});
             };
 
+            // Wait for the page DOM, then run the module script. Running it
+            // inside the page before the DOM exists makes some scripts throw
+            // and stops them before their changes apply.
             const injectModuleScript = (contextId) => {
                 if (!mdl || mdl.name === '' || mdl.packageType !== 'mods' || !mdl.mainFile) return;
                 if (mdl.evaluateScriptOnDocumentStart) return;
@@ -311,8 +364,23 @@ function startDebugging(options, attempts) {
                 if (!isAnotherApp && client !== activeCdpClient) return;
                 injectionPending = true;
 
-                getModuleScript(mdl)
-                    .then(modFile => {
+                probePage(contextId)
+                    .then(page => {
+                        if (!page || !page.href || page.href.indexOf('http') !== 0) {
+                            injectionPending = false;
+                            return;
+                        }
+                        if (page.loaded) {
+                            injectionPending = false;
+                            injectionDone = true;
+                            injectedLaunchId = mdl.launchId || 0;
+                            return;
+                        }
+                        // The YouTube TV page is still building its DOM. Try again later.
+                        if (!page.head) {
+                            injectionPending = false;
+                            return;
+                        }
                         if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) {
                             injectionPending = false;
                             return;
@@ -321,33 +389,51 @@ function startDebugging(options, attempts) {
                             injectionPending = false;
                             return;
                         }
-                        // Evaluate the script as it is. Do NOT wrap it in a new
-                        // function: that changes its scope and can stop a mod
-                        // (for example TizenTube) from applying its changes.
-                        const params = { expression: modFile };
-                        if (typeof contextId !== 'undefined' && contextId !== null) params.contextId = contextId;
-                        return client.Runtime.evaluate(params).then(evalRes => {
-                            if (evalRes && evalRes.exceptionDetails) {
-                                throw new Error((evalRes.exceptionDetails.exception && evalRes.exceptionDetails.exception.description) || evalRes.exceptionDetails.text || 'Script error');
-                            }
-                            injectionDone = true;
-                            injectedLaunchId = mdl.launchId || 0;
-                            injectionPending = false;
-                        });
+
+                        return getModuleScript(mdl)
+                            .then(modFile => {
+                                if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) {
+                                    injectionPending = false;
+                                    return;
+                                }
+                                if (!isAnotherApp && client !== activeCdpClient) {
+                                    injectionPending = false;
+                                    return;
+                                }
+                                // Evaluate the script as it is. Do NOT wrap it in a new
+                                // function: that changes its scope and can stop a mod
+                                // (for example TizenTube) from applying its changes.
+                                return evaluateInPage('window.__tbInjected=true;', contextId, false)
+                                    .then(() => evaluateInPage(modFile + '\n;window.__tbScriptLoaded=true;', contextId, false))
+                                    .then(evalRes => {
+                                        if (evalRes && evalRes.exceptionDetails) {
+                                            const ex = evalRes.exceptionDetails;
+                                            const exText = (ex.exception && (ex.exception.description || ex.exception.value)) || ex.text || 'Script error';
+                                            throw new Error(exText);
+                                        }
+                                        return delay(600).then(() => probePage(contextId)).then(after => {
+                                            // TizenTube patches JSON.parse when it starts. If the
+                                            // script stopped before that, try again.
+                                            if (!after || (!after.loaded && after.nativeParse)) {
+                                                throw new Error('Module script stopped before it started');
+                                            }
+                                            injectionDone = true;
+                                            injectedLaunchId = mdl.launchId || 0;
+                                            injectionPending = false;
+                                            injectionAttempts = 0;
+                                        });
+                                    });
+                            });
                     })
                     .catch(err => {
                         injectionPending = false;
                         if (injectionDone || injectionFailed) return;
+                        resetPageInjectionFlags(contextId);
                         const errText = err && err.message ? err.message : String(err);
                         console.error('Failed to inject module script:', errText);
                         injectionAttempts += 1;
-                        if (injectionAttempts < 3) {
-                            // The page may still be loading. Try again shortly.
-                            setTimeout(() => {
-                                if (!injectionDone && !injectionFailed) {
-                                    injectModuleScript(contextId);
-                                }
-                            }, 1500);
+                        if (injectionAttempts < 4) {
+                            // The page may still be loading. The timer below tries again.
                             return;
                         }
                         injectionFailed = true;
@@ -358,31 +444,42 @@ function startDebugging(options, attempts) {
             client.on('Runtime.executionContextCreated', (msg) => {
                 const ctx = msg && msg.context;
                 if (!isInjectionContext(ctx)) return;
-                injectModuleScript(ctx.id);
+                mainContextId = ctx.id;
+                // Do not run the module script at once. Wait until the page has
+                // started to build its DOM, then inject into this context.
+                if (mdl && mdl.name !== '' && mdl.packageType === 'mods' && !mdl.evaluateScriptOnDocumentStart) {
+                    setTimeout(() => {
+                        if (!isAnotherApp && client !== activeCdpClient) return;
+                        injectModuleScript(ctx.id);
+                    }, 800);
+                }
+            });
+
+            client.on('Runtime.executionContextsCleared', () => {
+                mainContextId = null;
             });
 
             // Fallback: if the page context was created before CDP attached, or the
-            // context event was missed, inject into the current page. Do not check
-            // the hostname: YouTube can redirect to another host (for example a
-            // consent page), and the script must still run.
+            // context event was missed, inject into the current page once its DOM
+            // is ready. Do not check the hostname: YouTube can redirect to another
+            // host (for example a consent page), and the script must still run.
             fallbackTimer = setInterval(() => {
                 if (!mdl || mdl.name === '' || mdl.packageType !== 'mods' || !mdl.mainFile) return;
                 if (mdl.evaluateScriptOnDocumentStart) return;
                 if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) return;
                 resetInjectionForNewLaunch();
-                if (injectionDone || injectionFailed) return;
-                if (injectionPending) return;
-                client.Runtime.evaluate({
-                    expression: '(function(){try{return String(location.href);}catch(e){return "";}})()',
-                    returnByValue: true
-                }).then(res => {
-                    const value = res && res.result && res.result.value;
-                    if (!value) return;
-                    const href = String(value);
-                    if (href.indexOf('http') !== 0) return;
+                if (injectionDone || injectionFailed || injectionPending) return;
+                probePage().then(page => {
+                    if (!page || !page.href || page.href.indexOf('http') !== 0) return;
+                    if (page.loaded) {
+                        injectionDone = true;
+                        injectedLaunchId = mdl.launchId || 0;
+                        return;
+                    }
+                    if (!page.head) return;
                     injectModuleScript();
                 }).catch(() => {});
-            }, 1500);
+            }, 1000);
 
             client.on('disconnect', () => {
                 if (fallbackTimer) {
