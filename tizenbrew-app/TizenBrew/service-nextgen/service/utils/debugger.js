@@ -264,18 +264,15 @@ function startDebugging(options, attempts) {
             let injectionFailed = false;
             let injectionPending = false;
             let injectedLaunchId = 0;
+            let injectionAttempts = 0;
             let fallbackTimer = null;
-
-            const parseHost = (value) => {
-                const match = String(value || '').match(/^https?:\/\/([^/?#]+)/i);
-                return match ? match[1].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '') : '';
-            };
 
             const resetInjectionForNewLaunch = () => {
                 const launchId = mdl.launchId || 0;
-                if (injectionDone && injectedLaunchId !== launchId) {
+                if ((injectionDone || injectionFailed) && injectedLaunchId !== launchId) {
                     injectionDone = false;
                     injectionFailed = false;
+                    injectionAttempts = 0;
                     injectedLaunchId = 0;
                 }
             };
@@ -284,25 +281,25 @@ function startDebugging(options, attempts) {
                 if (!ctx || typeof ctx.id === 'undefined') return false;
                 const aux = ctx.auxData;
                 if (aux && aux.isDefault === false) return false;
-                if (mdl.appPath && mdl.appPath.indexOf('http') === 0) {
-                    const origin = String(ctx.origin || '');
-                    if (!origin || origin === 'null' || origin.indexOf('file:') === 0 || origin.indexOf('about:') === 0) {
-                        return false;
-                    }
-                    const pageHost = parseHost(origin);
-                    const moduleHost = parseHost(mdl.appPath);
-                    if (pageHost && moduleHost && pageHost !== moduleHost) return false;
-                }
                 return true;
             };
 
-            const showLoadFailedAlert = (contextId) => {
-                const params = {
-                    expression: "alert(\"Failed to load module: '" + mdl.fullName + "'. Please relaunch TizenBrew to try again.\")"
-                };
-                if (typeof contextId !== 'undefined') params.contextId = contextId;
-                const alertRes = client.Runtime.evaluate(params);
-                if (alertRes && typeof alertRes.catch === 'function') alertRes.catch(() => {});
+            const showLoadFailedOverlay = (contextId, message) => {
+                const textLiteral = JSON.stringify(String(message || 'Module did not load.'));
+                const expression = "(function(){try{"
+                    + "var id='tb-module-error-overlay';if(document.getElementById(id))return;"
+                    + "var d=document.createElement('div');d.id=id;"
+                    + "d.style.cssText='position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;background:#0b1222;color:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:60px;font-family:sans-serif;';"
+                    + "var h=document.createElement('div');h.textContent='TizenBrew: module did not load';h.style.cssText='font-size:32px;font-weight:700;margin-bottom:18px;';"
+                    + "var p=document.createElement('div');p.textContent=" + textLiteral + ";p.style.cssText='font-size:20px;color:#fda4af;margin-bottom:24px;max-width:80%;word-break:break-word;';"
+                    + "var b=document.createElement('div');b.textContent='Press BACK to return.';b.style.cssText='font-size:18px;color:#94a3b8;';"
+                    + "d.appendChild(h);d.appendChild(p);d.appendChild(b);"
+                    + "document.body.appendChild(d);"
+                    + "}catch(e){}})()";
+                const params = { expression: expression };
+                if (typeof contextId !== 'undefined' && contextId !== null) params.contextId = contextId;
+                const evalRes = client.Runtime.evaluate(params);
+                if (evalRes && typeof evalRes.catch === 'function') evalRes.catch(() => {});
             };
 
             const injectModuleScript = (contextId) => {
@@ -324,10 +321,11 @@ function startDebugging(options, attempts) {
                             injectionPending = false;
                             return;
                         }
-                        // Guard so the module script runs at most once per page.
-                        const wrapped = '(function(){if(window.__tbInjected)return;window.__tbInjected=true;' + modFile + '\n})()';
-                        const params = { expression: wrapped };
-                        if (typeof contextId !== 'undefined') params.contextId = contextId;
+                        // Evaluate the script as it is. Do NOT wrap it in a new
+                        // function: that changes its scope and can stop a mod
+                        // (for example TizenTube) from applying its changes.
+                        const params = { expression: modFile };
+                        if (typeof contextId !== 'undefined' && contextId !== null) params.contextId = contextId;
                         return client.Runtime.evaluate(params).then(evalRes => {
                             if (evalRes && evalRes.exceptionDetails) {
                                 throw new Error((evalRes.exceptionDetails.exception && evalRes.exceptionDetails.exception.description) || evalRes.exceptionDetails.text || 'Script error');
@@ -340,9 +338,20 @@ function startDebugging(options, attempts) {
                     .catch(err => {
                         injectionPending = false;
                         if (injectionDone || injectionFailed) return;
+                        const errText = err && err.message ? err.message : String(err);
+                        console.error('Failed to inject module script:', errText);
+                        injectionAttempts += 1;
+                        if (injectionAttempts < 3) {
+                            // The page may still be loading. Try again shortly.
+                            setTimeout(() => {
+                                if (!injectionDone && !injectionFailed) {
+                                    injectModuleScript(contextId);
+                                }
+                            }, 1500);
+                            return;
+                        }
                         injectionFailed = true;
-                        console.error('Failed to inject module script:', err && err.message ? err.message : err);
-                        showLoadFailedAlert(contextId);
+                        showLoadFailedOverlay(contextId, `Failed to load ${mdl.fullName}: ${errText}. Check the TV network and relaunch TizenBrew.`);
                     });
             };
 
@@ -353,38 +362,24 @@ function startDebugging(options, attempts) {
             });
 
             // Fallback: if the page context was created before CDP attached, or the
-            // context event was missed, inject into the current page once it is the
-            // module's page. The per-session guard stops a second injection.
+            // context event was missed, inject into the current page. Do not check
+            // the hostname: YouTube can redirect to another host (for example a
+            // consent page), and the script must still run.
             fallbackTimer = setInterval(() => {
                 if (!mdl || mdl.name === '' || mdl.packageType !== 'mods' || !mdl.mainFile) return;
                 if (mdl.evaluateScriptOnDocumentStart) return;
                 if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) return;
                 resetInjectionForNewLaunch();
-                if (injectionDone || injectionFailed) {
-                    if (fallbackTimer) {
-                        clearInterval(fallbackTimer);
-                        fallbackTimer = null;
-                    }
-                    return;
-                }
+                if (injectionDone || injectionFailed) return;
                 if (injectionPending) return;
                 client.Runtime.evaluate({
-                    expression: '(function(){try{return String(location.href)+"|"+(window.__tbInjected?"1":"0");}catch(e){return "";}})()',
+                    expression: '(function(){try{return String(location.href);}catch(e){return "";}})()',
                     returnByValue: true
                 }).then(res => {
                     const value = res && res.result && res.result.value;
                     if (!value) return;
-                    const parts = String(value).split('|');
-                    const href = parts[0] || '';
-                    if (parts[1] === '1') {
-                        injectionDone = true;
-                        injectedLaunchId = mdl.launchId || 0;
-                        return;
-                    }
+                    const href = String(value);
                     if (href.indexOf('http') !== 0) return;
-                    const pageHost = parseHost(href);
-                    const moduleHost = parseHost(mdl.appPath);
-                    if (pageHost && moduleHost && pageHost !== moduleHost) return;
                     injectModuleScript();
                 }).catch(() => {});
             }, 1500);

@@ -113,6 +113,26 @@ export default function Modules() {
             return;
         }
 
+        // A mod module (TizenTube) needs the debugger to inject its script.
+        // Without debug mode the TV would open plain YouTube with no changes.
+        const dbg = state?.sharedData?.debugStatus || {};
+        const inDebug = Boolean(dbg.tizenDebug || dbg.webDebug || dbg.appDebug);
+        if (module.packageType === 'mods' && !inDebug) {
+            dispatch({ type: 'SET_LAUNCHING_MODULE', payload: null });
+            dispatch({
+                type: 'SHOW_TOAST',
+                payload: {
+                    message: t('ui.debugModeNeeded', { defaultValue: 'Debug mode is not ready. Relaunching TizenBrew now...' }),
+                    variant: 'error',
+                    duration: 6000
+                }
+            });
+            if (state.client && typeof state.client.forceDebugRelaunch === 'function') {
+                state.client.forceDebugRelaunch(module.fullName);
+            }
+            return;
+        }
+
         dispatch({ type: 'SET_LAUNCHING_MODULE', payload: module });
 
         try {

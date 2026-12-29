@@ -66,6 +66,8 @@ class Client {
         this.pendingEvents = [];
         this.modulesLoaded = false;
         this.modules = [];
+        this.debugStatus = { rwiDebug: false, webDebug: false, appDebug: false, tizenDebug: false };
+        this.relaunchTried = false;
         this.isReloadingModules = false;
         this.checkedForUpdate = false;
         this.serviceLaunchAttempted = false;
@@ -397,12 +399,17 @@ class Client {
                     tizenDebug: Boolean(payload && payload.tizenDebug)
                 };
 
+                this.debugStatus = normalizedPayload;
+
                 this.dispatch({
                     type: 'SET_DEBUG_STATUS',
                     payload: normalizedPayload
                 });
 
-                if (this.shouldRelaunchInDebug(normalizedPayload)) {
+                // Try the debug relaunch only once per app start. On a WebSocket
+                // reconnect, do not close the app again; just load the modules.
+                if (!this.relaunchTried && this.shouldRelaunchInDebug(normalizedPayload)) {
+                    this.relaunchTried = true;
                     this.canLaunchRetryCount = 0;
                     this.send({ type: Events.CanLaunchInDebug });
                 } else {
@@ -440,6 +447,7 @@ class Client {
                         }, 500);
                     } else {
                         markHealthy();
+                        this.clearPendingLaunch();
                         this.dispatch({
                             type: 'SET_ERROR',
                             payload: {
@@ -452,6 +460,7 @@ class Client {
                     // Handled configuration error (Developer Mode / Host PC IP not set to 127.0.0.1).
                     // Mark UI healthy so Safe Mode does NOT hijack this helpful error banner!
                     markHealthy();
+                    this.clearPendingLaunch();
                     this.dispatch({
                         type: 'SET_ERROR',
                         payload: {
@@ -543,6 +552,7 @@ class Client {
                 }
 
                 this.processPendingEvents();
+                this.maybeLaunchPendingModule();
                 break;
             }
 
@@ -630,6 +640,12 @@ class Client {
     }
 
     handleCanLaunchModules(payload) {
+        this.debugStatus = {
+            ...this.debugStatus,
+            tizenDebug: true,
+            webDebug: true,
+            appDebug: true
+        };
         this.dispatch({
             type: 'MERGE_DEBUG_STATUS',
             payload: {
@@ -702,6 +718,61 @@ class Client {
             if (event.type === Events.CanLaunchModules) {
                 this.handleCanLaunchModules(event.payload);
             }
+        }
+    }
+
+    clearPendingLaunch() {
+        try {
+            window.localStorage.removeItem('tizenbrew_pending_launch');
+        } catch (e) {}
+    }
+
+    // Called when a mod module is launched while the debugger is not attached.
+    // Exit and relaunch TizenBrew in debug mode so the module script can be injected.
+    forceDebugRelaunch(moduleFullName) {
+        try {
+            if (moduleFullName) {
+                window.localStorage.setItem('tizenbrew_pending_launch', String(moduleFullName));
+            }
+            // Ignore the 30 second limit for this explicit launch.
+            window.localStorage.removeItem('tizenbrew_debug_relaunch_attempt');
+        } catch (e) {}
+        this.relaunchTried = true;
+        this.canLaunchRetryCount = 0;
+        this.send({ type: Events.CanLaunchInDebug });
+    }
+
+    // After a debug relaunch, launch the module the user picked before the exit.
+    maybeLaunchPendingModule() {
+        let pending = null;
+        try {
+            pending = window.localStorage.getItem('tizenbrew_pending_launch');
+        } catch (e) {}
+        if (!pending) return;
+
+        const dbg = this.debugStatus || {};
+        const inDebug = Boolean(dbg.tizenDebug || dbg.webDebug || dbg.appDebug);
+        if (!inDebug) return;
+        if (!Array.isArray(this.modules) || this.modules.length === 0) return;
+
+        const module = this.modules.find(m => m && (m.fullName === pending || m.name === pending));
+        this.clearPendingLaunch();
+        if (!module || module.isBroken || !module.appPath) return;
+        this.launchModule(module);
+    }
+
+    launchModule(module) {
+        if (!module || !module.appPath) return;
+        registerModuleKeys(module.keys);
+        this.dispatch({ type: 'SET_LAUNCHING_MODULE', payload: module });
+        this.send({
+            type: Events.LaunchModule,
+            payload: module
+        });
+        if (!module.evaluateScriptOnDocumentStart) {
+            setTimeout(() => {
+                this.navigateToUrl(module.appPath);
+            }, 120);
         }
     }
 

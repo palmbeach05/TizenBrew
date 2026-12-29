@@ -36,6 +36,7 @@
         "moduleAdded": "Module added! Reloading list...",
         "moduleFailed": "Module did not load. Check the name and the TV network.",
         "moduleFailedShort": "Failed to load",
+        "debugModeNeeded": "Debug mode is not ready. Relaunching TizenBrew now...",
         "moduleRemoved": "{{name}} removed.",
         "autolaunchUpdated": "Autolaunch setting updated.",
         "languageUpdated": "Language updated.",

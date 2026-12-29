@@ -73,7 +73,10 @@ jobs:
             - Debug relaunch is limited to once per 30 seconds, so the app does not close in a loop.
             - Module list retries and live updates, so modules load without pressing Refresh.
             - Longer wait before debug relaunch, and the app keeps trying to start and reach the service.
-            - TizenTube userscript injection runs once per session, with a fallback if the page context is missed.
+            - Module scripts are fetched fresh (no CDN cache) and the TizenTube userscript is injected as-is, with retries and a visible error overlay.
+            - A mod module launched without debug mode relaunches in debug mode and then opens.
+            - Debug relaunch runs once per app start, so a WebSocket reconnect does not close the app.
+            - Module services get a working `global` object.
             - The in-app updater checks releases in palmbeach05/TizenBrew.
 
             Install with Tizen App Manager: add the repo `palmbeach05/TizenBrew` and install from this release.

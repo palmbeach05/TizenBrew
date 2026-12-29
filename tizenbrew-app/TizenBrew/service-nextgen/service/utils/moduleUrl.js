@@ -187,7 +187,10 @@ function fetchModuleFile(moduleFullName, filePath, timeoutMs) {
         if (index >= urls.length) {
             return Promise.reject(new Error('All module URLs failed'));
         }
-        return fetch(urls[index], getFetchOptions(moduleFullName, timeoutMs))
+        // Cache-bust every URL. GitHub raw and jsDelivr can serve an old copy
+        // of a module script for hours, so a changed TizenTube would not apply.
+        const fetchUrl = appendCacheBuster(urls[index]);
+        return fetch(fetchUrl, getFetchOptions(moduleFullName, timeoutMs))
             .then(res => {
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 return res;

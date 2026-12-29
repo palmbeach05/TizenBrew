@@ -32,6 +32,9 @@ function startService(mdl, services) {
 
     sandbox['require'] = require;
     sandbox['tizen'] = global.tizen;
+    // Module services (for example TizenTube's DIAL service) use `global`.
+    // Give them their own global object so they do not throw on startup.
+    sandbox['global'] = sandbox;
     sandbox['module'] = { exports: {} };
 
     fetchModuleFile(mdl.fullName, mdl.serviceFile, 10000)

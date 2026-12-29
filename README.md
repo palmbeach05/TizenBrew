@@ -1,12 +1,15 @@
-> **MiloMatic base rebuild (v2.6.0).** This repo starts from MiloMatic/TizenBrew v2.1.3. TizenMilo is renamed back to TizenBrew, with stability fixes on top.
+> **MiloMatic base rebuild (v2.7.0).** This repo starts from MiloMatic/TizenBrew v2.1.3. TizenMilo is renamed back to TizenBrew, with stability fixes on top.
 >
+> - Module files are fetched with a cache-buster, so a changed TizenTube script applies on the next launch.
+> - The TizenTube script is injected as-is, with retries and a visible error if it fails. The hostname check was removed because YouTube can redirect to another host.
+> - A mod module that is launched without debug mode now relaunches TizenBrew in debug mode and then opens the module.
+> - The debug relaunch runs only once per app start, so a WebSocket reconnect no longer closes the app.
 > - Adding a module accepts short names, full GitHub URLs and npm links. The service also tries jsDelivr when GitHub raw is blocked on the TV network.
+> - Module services get their own `global` object, so TizenTube's DIAL service no longer crashes on startup.
 > - Failed modules show a "Failed to load" label and a message.
->
 > - Debug relaunch is limited to once per 30 seconds, so the app does not close in a loop.
 > - The module list loads without pressing Refresh: the service retries failed modules, pushes a changed list to the app, and the app keeps polling while a module is broken.
 > - The service waits longer before the debug relaunch, and the app keeps trying to start and reach the service.
-> - The TizenTube userscript is injected once per session, with a fallback if the page context is missed.
 >
 > **Install:** in Tizen App Manager, add the repo `palmbeach05/TizenBrew` and install the latest release. The release `.wgt` is unsigned; Tizen 7+ TVs re-sign it with your Samsung certificate on install.
 >
