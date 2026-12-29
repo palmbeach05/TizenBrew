@@ -120,7 +120,7 @@ function prepareDocumentStartModule(mdl, getMainWsConn, debugSession) {
         })
         .catch(err => {
             console.error('Failed to prepare document-start script:', err && err.message ? err.message : err);
-            const alertExpr = `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenMilo to try again.")`;
+            const alertExpr = `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")`;
             addDocumentStartScript(client, alertExpr).catch(() => {});
             sendLaunch();
         });
@@ -148,7 +148,7 @@ function sendClientInformation(getMainWsConn, data, sessionId, debugSession, ret
 
     const clientConnection = typeof getMainWsConn === 'function' ? getMainWsConn() : null;
     if (!clientConnection || !clientConnection.isOpen() || !clientConnection.isReady) {
-        if (attempt >= 200) {
+        if (attempt >= 600) {
             console.error('Timed out waiting for main UI WebSocket to become ready');
             return;
         }
@@ -263,36 +263,140 @@ function startDebugging(options, attempts) {
                 }
             } catch (e) {}
 
-            client.on('Runtime.executionContextCreated', (msg) => {
-                if (!mdl || mdl.name === '' || mdl.packageType !== 'mods' || !mdl.mainFile) {
-                    return;
-                }
+            let injectionDone = false;
+            let injectionFailed = false;
+            let injectionPending = false;
+            let injectedLaunchId = 0;
+            let fallbackTimer = null;
 
-                // Skip non-default worlds and avoid injecting external web mods into TizenMilo's own file:// UI
-                const ctx = msg && msg.context;
-                if (!ctx || typeof ctx.id === 'undefined') return;
-                if (ctx.auxData && ctx.auxData.isDefault === false) return;
-                if (mdl.appPath && mdl.appPath.indexOf('http') === 0 && ctx.origin && ctx.origin.indexOf('file://') === 0) {
-                    return;
-                }
+            const parseHost = (value) => {
+                const match = String(value || '').match(/^https?:\/\/([^/?#]+)/i);
+                return match ? match[1].toLowerCase().replace(/^www\./, '').replace(/:\d+$/, '') : '';
+            };
 
-                if (!mdl.evaluateScriptOnDocumentStart) {
-                    getModuleScript(mdl)
-                        .then(modFile => {
-                            const evalRes = client.Runtime.evaluate({ expression: modFile, contextId: ctx.id });
-                            if (evalRes && typeof evalRes.catch === 'function') evalRes.catch(() => {});
-                        })
-                        .catch(() => {
-                            const alertRes = client.Runtime.evaluate({
-                                expression: `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenMilo to try again.")`,
-                                contextId: ctx.id
-                            });
-                            if (alertRes && typeof alertRes.catch === 'function') alertRes.catch(() => {});
+            const resetInjectionForNewLaunch = () => {
+                const launchId = mdl.launchId || 0;
+                if (injectionDone && injectedLaunchId !== launchId) {
+                    injectionDone = false;
+                    injectionFailed = false;
+                    injectedLaunchId = 0;
+                }
+            };
+
+            const isInjectionContext = (ctx) => {
+                if (!ctx || typeof ctx.id === 'undefined') return false;
+                const aux = ctx.auxData;
+                if (aux && aux.isDefault === false) return false;
+                if (mdl.appPath && mdl.appPath.indexOf('http') === 0) {
+                    const origin = String(ctx.origin || '');
+                    if (!origin || origin === 'null' || origin.indexOf('file:') === 0 || origin.indexOf('about:') === 0) {
+                        return false;
+                    }
+                    const pageHost = parseHost(origin);
+                    const moduleHost = parseHost(mdl.appPath);
+                    if (pageHost && moduleHost && pageHost !== moduleHost) return false;
+                }
+                return true;
+            };
+
+            const showLoadFailedAlert = (contextId) => {
+                const params = {
+                    expression: "alert(\"Failed to load module: '" + mdl.fullName + "'. Please relaunch TizenBrew to try again.\")"
+                };
+                if (typeof contextId !== 'undefined') params.contextId = contextId;
+                const alertRes = client.Runtime.evaluate(params);
+                if (alertRes && typeof alertRes.catch === 'function') alertRes.catch(() => {});
+            };
+
+            const injectModuleScript = (contextId) => {
+                if (!mdl || mdl.name === '' || mdl.packageType !== 'mods' || !mdl.mainFile) return;
+                if (mdl.evaluateScriptOnDocumentStart) return;
+                resetInjectionForNewLaunch();
+                if (injectionDone || injectionPending || injectionFailed) return;
+                if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) return;
+                if (!isAnotherApp && client !== activeCdpClient) return;
+                injectionPending = true;
+
+                getModuleScript(mdl)
+                    .then(modFile => {
+                        if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) {
+                            injectionPending = false;
+                            return;
+                        }
+                        if (!isAnotherApp && client !== activeCdpClient) {
+                            injectionPending = false;
+                            return;
+                        }
+                        // Guard so the module script runs at most once per page.
+                        const wrapped = '(function(){if(window.__tbInjected)return;window.__tbInjected=true;' + modFile + '\n})()';
+                        const params = { expression: wrapped };
+                        if (typeof contextId !== 'undefined') params.contextId = contextId;
+                        return client.Runtime.evaluate(params).then(evalRes => {
+                            if (evalRes && evalRes.exceptionDetails) {
+                                throw new Error((evalRes.exceptionDetails.exception && evalRes.exceptionDetails.exception.description) || evalRes.exceptionDetails.text || 'Script error');
+                            }
+                            injectionDone = true;
+                            injectedLaunchId = mdl.launchId || 0;
+                            injectionPending = false;
                         });
-                }
+                    })
+                    .catch(err => {
+                        injectionPending = false;
+                        if (injectionDone || injectionFailed) return;
+                        injectionFailed = true;
+                        console.error('Failed to inject module script:', err && err.message ? err.message : err);
+                        showLoadFailedAlert(contextId);
+                    });
+            };
+
+            client.on('Runtime.executionContextCreated', (msg) => {
+                const ctx = msg && msg.context;
+                if (!isInjectionContext(ctx)) return;
+                injectModuleScript(ctx.id);
             });
 
+            // Fallback: if the page context was created before CDP attached, or the
+            // context event was missed, inject into the current page once it is the
+            // module's page. The per-session guard stops a second injection.
+            fallbackTimer = setInterval(() => {
+                if (!mdl || mdl.name === '' || mdl.packageType !== 'mods' || !mdl.mainFile) return;
+                if (mdl.evaluateScriptOnDocumentStart) return;
+                if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) return;
+                resetInjectionForNewLaunch();
+                if (injectionDone || injectionFailed) {
+                    if (fallbackTimer) {
+                        clearInterval(fallbackTimer);
+                        fallbackTimer = null;
+                    }
+                    return;
+                }
+                if (injectionPending) return;
+                client.Runtime.evaluate({
+                    expression: '(function(){try{return String(location.href)+"|"+(window.__tbInjected?"1":"0");}catch(e){return "";}})()',
+                    returnByValue: true
+                }).then(res => {
+                    const value = res && res.result && res.result.value;
+                    if (!value) return;
+                    const parts = String(value).split('|');
+                    const href = parts[0] || '';
+                    if (parts[1] === '1') {
+                        injectionDone = true;
+                        injectedLaunchId = mdl.launchId || 0;
+                        return;
+                    }
+                    if (href.indexOf('http') !== 0) return;
+                    const pageHost = parseHost(href);
+                    const moduleHost = parseHost(mdl.appPath);
+                    if (pageHost && moduleHost && pageHost !== moduleHost) return;
+                    injectModuleScript();
+                }).catch(() => {});
+            }, 1500);
+
             client.on('disconnect', () => {
+                if (fallbackTimer) {
+                    clearInterval(fallbackTimer);
+                    fallbackTimer = null;
+                }
                 if (isAnotherApp) return;
 
                 if (activeCdpClient === client) {

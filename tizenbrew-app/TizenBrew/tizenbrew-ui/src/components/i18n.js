@@ -13,7 +13,7 @@ function normalizeLang(raw) {
 
 let savedLang = null;
 try {
-  savedLang = localStorage.getItem('tizenmilo_lang');
+  savedLang = localStorage.getItem('tizenbrew_lang') || localStorage.getItem('tizenmilo_lang');
 } catch (e) {}
 
 const initialLang = normalizeLang(savedLang || (typeof navigator !== 'undefined' ? navigator.language : 'en'));

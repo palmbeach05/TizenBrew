@@ -74,7 +74,7 @@ export default function About() {
         <section className="tm-animate-in flex items-center justify-center min-h-[72vh]">
             <div className="w-full max-w-4xl rounded-3xl bg-[#111a2e] border border-slate-700/80 shadow-2xl p-10">
                 <div className="flex flex-col items-center text-center">
-                    <img src={TBLogo} alt="TizenMilo" className="h-[15vh] w-auto" />
+                    <img src={TBLogo} alt="TizenBrew" className="h-[15vh] w-auto" />
                     <div className="mt-4 flex items-center">
                         <span className="px-3.5 py-1 rounded-full text-sm font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
                             v{appVersion}

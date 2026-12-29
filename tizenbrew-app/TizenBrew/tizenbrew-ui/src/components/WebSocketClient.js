@@ -77,6 +77,7 @@ class Client {
         this.connectAttempt = 0;
         this.canLaunchRetryCount = 0;
         this.modulesRetryCount = 0;
+        this.brokenModuleRetryCount = 0;
 
         this.reconnectTimer = null;
         this.modulesPollTimer = null;
@@ -169,6 +170,10 @@ class Client {
             this.connectAttempt = 0;
             this.hasEverConnected = true;
             this.dispatch({
+                type: 'SET_ERROR',
+                payload: { message: null, args: null, disappear: false }
+            });
+            this.dispatch({
                 type: 'SET_STATE',
                 payload: this.serviceLaunchAttempted ? 'service.started' : 'service.alreadyRunning'
             });
@@ -238,6 +243,7 @@ class Client {
                             disappear: false
                         }
                     });
+                    this.scheduleReconnect(1500);
                 }
             );
         } catch (err) {
@@ -253,7 +259,7 @@ class Client {
         this.connectAttempt += 1;
         const maxInitialAttempts = 25;
 
-        if (!this.hasEverConnected && this.connectAttempt > maxInitialAttempts) {
+        if (!this.hasEverConnected && this.connectAttempt === maxInitialAttempts + 1) {
             markHealthy();
             this.dispatch({
                 type: 'SET_ERROR',
@@ -262,18 +268,51 @@ class Client {
                     disappear: false
                 }
             });
-            return;
         }
 
-        // Fast initial polling while service starts (250ms -> 400ms -> 600ms -> 800ms -> 1200ms)
+        // Keep the startup watchdog from opening Safe Mode while the service
+        // is still starting and this UI is alive and retrying.
+        extendWatchdog(15000);
+
+        const initialDelay = Math.min(2000, 200 + this.connectAttempt * 150);
         const delayMs = typeof overrideDelayMs === 'number'
             ? overrideDelayMs
-            : Math.min(2000, 200 + this.connectAttempt * 150);
+            : (!this.hasEverConnected && this.connectAttempt > maxInitialAttempts ? 3000 : initialDelay);
 
         this.reconnectTimer = setTimeout(() => {
             this.reconnectTimer = null;
+            if (this.destroyed) return;
+
+            // Try to start the Tizen service again on later startup retries.
+            if (!this.hasEverConnected && this.connectAttempt >= 8 && this.connectAttempt % 8 === 0) {
+                this.serviceLaunchAttempted = false;
+                this.launchTizenService();
+                return;
+            }
             this.connect();
         }, delayMs);
+    }
+
+    shouldRelaunchInDebug(payload) {
+        const alreadyDebugging = payload.rwiDebug || payload.webDebug || payload.appDebug || payload.tizenDebug;
+        if (alreadyDebugging) return false;
+
+        // Store the last relaunch time in localStorage, not sessionStorage.
+        // sessionStorage can be lost when the app exits for the relaunch, and
+        // then every start relaunches again: the app closes in a loop.
+        const relaunchKey = 'tizenbrew_debug_relaunch_attempt';
+        const now = Date.now();
+        let lastAttempt = 0;
+        try {
+            lastAttempt = Number(window.localStorage.getItem(relaunchKey) || 0);
+        } catch (e) {}
+
+        if (now - lastAttempt < 30000) return false;
+
+        try {
+            window.localStorage.setItem(relaunchKey, String(now));
+        } catch (e) {}
+        return true;
     }
 
     onOpen() {
@@ -363,7 +402,7 @@ class Client {
                     payload: normalizedPayload
                 });
 
-                if (!normalizedPayload.rwiDebug && !normalizedPayload.webDebug && !normalizedPayload.tizenDebug) {
+                if (this.shouldRelaunchInDebug(normalizedPayload)) {
                     this.canLaunchRetryCount = 0;
                     this.send({ type: Events.CanLaunchInDebug });
                 } else {
@@ -436,15 +475,19 @@ class Client {
             }
 
             case Events.GetModules: {
-                if (payload === null || !Array.isArray(payload)) {
-                    if (this.modulesRetryCount < 15) {
-                        this.modulesRetryCount += 1;
-                        if (this.modulesPollTimer) clearTimeout(this.modulesPollTimer);
-                        this.modulesPollTimer = setTimeout(() => {
-                            this.modulesPollTimer = null;
+                if (payload === null || payload === undefined || !Array.isArray(payload)) {
+                    // Keep asking until the service sends the module list. Fast
+                    // retries first, then slower polling. Never stop on a timer,
+                    // so the list loads without pressing Refresh.
+                    this.modulesRetryCount += 1;
+                    const retryDelay = this.modulesRetryCount <= 20 ? 500 : 1500;
+                    if (this.modulesPollTimer) clearTimeout(this.modulesPollTimer);
+                    this.modulesPollTimer = setTimeout(() => {
+                        this.modulesPollTimer = null;
+                        if (!this.destroyed) {
                             this.send({ type: Events.GetModules });
-                        }, 500);
-                    }
+                        }
+                    }, retryDelay);
                     return;
                 }
 
@@ -452,6 +495,24 @@ class Client {
                 if (this.modulesPollTimer) {
                     clearTimeout(this.modulesPollTimer);
                     this.modulesPollTimer = null;
+                }
+
+                // If some modules failed to load (for example because the TV
+                // network was not ready), keep asking for the list. The service
+                // also retries and pushes the list when it changes.
+                const hasBrokenModule = payload.some(m => m && (m.isBroken || !m.appPath));
+                if (hasBrokenModule) {
+                    if (this.brokenModuleRetryCount < 30) {
+                        this.brokenModuleRetryCount += 1;
+                        this.modulesPollTimer = setTimeout(() => {
+                            this.modulesPollTimer = null;
+                            if (!this.destroyed) {
+                                this.send({ type: Events.GetModules });
+                            }
+                        }, 3000);
+                    }
+                } else {
+                    this.brokenModuleRetryCount = 0;
                 }
 
                 this.dispatch({

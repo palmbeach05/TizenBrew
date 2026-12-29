@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="https://tizenbrew.vercel.app" version="2.1.3" viewmodes="maximized">
+<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="https://tizenbrew.vercel.app" version="2.5.0" viewmodes="maximized">
     <access origin="*" subdomains="true"></access>
     <tizen:app-control>
         <tizen:src name="tizenbrew-ui/dist/index.html" reload="disable"/>
@@ -21,7 +21,7 @@
     <tizen:metadata key="http://samsung.com/tv/metadata/html5.4k.support" value="true"/>
     <tizen:metadata key="http://samsung.com/tv/metadata/microphone.support" value="1"/>
     <tizen:metadata key="http://samsung.com/tv/metadata/microphone.area" value="open"/>
-    <name>TizenMilo</name>
+    <name>TizenBrew</name>
     <tizen:privilege name="http://tizen.org/privilege/internet"/>
     <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>

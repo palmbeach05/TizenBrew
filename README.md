@@ -1,3 +1,14 @@
+> **MiloMatic base rebuild (v2.5.0).** This repo starts from MiloMatic/TizenBrew v2.1.3. TizenMilo is renamed back to TizenBrew, with stability fixes on top.
+>
+> - Debug relaunch is limited to once per 30 seconds, so the app does not close in a loop.
+> - The module list loads without pressing Refresh: the service retries failed modules, pushes a changed list to the app, and the app keeps polling while a module is broken.
+> - The service waits longer before the debug relaunch, and the app keeps trying to start and reach the service.
+> - The TizenTube userscript is injected once per session, with a fallback if the page context is missed.
+>
+> **Install:** in Tizen App Manager, add the repo `palmbeach05/TizenBrew` and install the latest release. The release `.wgt` is unsigned; Tizen 7+ TVs re-sign it with your Samsung certificate on install.
+>
+> The in-app updater checks releases in `palmbeach05/TizenBrew`.
+
 # 🍺 TizenBrew
 
 <p align="center">

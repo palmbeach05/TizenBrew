@@ -1,9 +1,10 @@
-name: Build TizenBrew Standalone Application and Release
+name: Build TizenBrew and publish release
 
 on:
   push:
-    tags:
-      - 'v*.*.*'
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,29 +16,23 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Set release version
+      - name: Read version from config.xml
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
-          VER="${TAG#v}"
-          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION=${VER}" >> "$GITHUB_ENV"
-          sed -i '/<widget /s/version="[^"]*"/version="'"${VER}"'"/' tizenbrew-app/TizenBrew/config.xml
+          APP_VERSION=$(grep '<widget' tizenbrew-app/TizenBrew/config.xml | grep -oP '(?<=version=")[^"]+')
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=v${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "Building v${APP_VERSION}"
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: Build service
         working-directory: tizenbrew-app/TizenBrew/service-nextgen/service
         run: |
           npm install
-          npx babel . --out-dir transpiled --copy-files
+          npx babel . --out-dir transpiled --copy-files --ignore "dist,transpiled"
           rm -rf node_modules
           cd transpiled
           npx -y @vercel/ncc build index.js -o ../dist
@@ -51,23 +46,39 @@ jobs:
           npm run build
           rm -rf node_modules
 
-      - name: Package and sign .wgt
-        env:
-          TIZEN_AUTHOR_P12: ${{ secrets.TIZEN_AUTHOR_P12 }}
-          TIZEN_DISTRIBUTOR_P12: ${{ secrets.TIZEN_DISTRIBUTOR_P12 }}
-          TIZEN_CERT_PASSWORD: ${{ secrets.TIZEN_CERT_PASSWORD }}
+      - name: Package unsigned .wgt
         run: |
-          pip install cryptography
-          mkdir -p /tmp/tizen-cert release
-          echo "$TIZEN_AUTHOR_P12" | base64 -d > /tmp/tizen-cert/author.p12
-          echo "$TIZEN_DISTRIBUTOR_P12" | base64 -d > /tmp/tizen-cert/distributor.p12
-          printf "%s" "$TIZEN_CERT_PASSWORD" > /tmp/tizen-cert/password.txt
-          python3 scripts/sign_wgt.py tizenbrew-app/TizenBrew /tmp/tizen-cert "release/TizenBrewStandalone-${RELEASE_TAG}.wgt"
-          rm -rf /tmp/tizen-cert
+          mkdir -p release
+          cd tizenbrew-app/TizenBrew
+          zip -r -q ../../release/TizenBrewStandalone.wgt \
+            config.xml \
+            icon.png \
+            tizenbrew-ui/dist \
+            service-nextgen/service/dist
+          cd ../..
+          ls -la release
+          unzip -l release/TizenBrewStandalone.wgt | head -25
 
-      - name: Upload Release
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          name: TizenBrew ${{ env.RELEASE_TAG }}
+          overwrite_files: true
+          body: |
+            TizenBrew rebuilt from MiloMatic/TizenBrew v2.1.3.
+
+            Changes in this build:
+            - Renamed back to TizenBrew.
+            - Debug relaunch is limited to once per 30 seconds, so the app does not close in a loop.
+            - Module list retries and live updates, so modules load without pressing Refresh.
+            - Longer wait before debug relaunch, and the app keeps trying to start and reach the service.
+            - TizenTube userscript injection runs once per session, with a fallback if the page context is missed.
+            - The in-app updater checks releases in palmbeach05/TizenBrew.
+
+            Install with Tizen App Manager: add the repo `palmbeach05/TizenBrew` and install from this release.
+            The package is unsigned. Tizen 7+ TVs re-sign it with your Samsung certificate on install.
+
+            TBI_METADATA: {"appId":"xvvl3S1bvH.TizenBrewStandalone","appName":"TizenBrewStandalone"}
           files: |
-            release/TizenBrewStandalone-${{ env.RELEASE_TAG }}.wgt
+            release/TizenBrewStandalone.wgt

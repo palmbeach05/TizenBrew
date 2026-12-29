@@ -234,7 +234,7 @@
       }
     } else {
       titleEl.textContent = 'Check & Install Update';
-      subEl.textContent = 'Connect to TizenMilo service and check GitHub Releases for a newer .wgt.';
+      subEl.textContent = 'Connect to TizenBrew service and check GitHub Releases for a newer .wgt.';
     }
   }
 
@@ -259,7 +259,7 @@
   function scheduleRecoveryReconnect() {
     if (!isOpen || wsRetryTimer) return;
     if (wsRetryCount >= 6) {
-      setStatus('Could not reach TizenMilo service after retries. Press OK to try again.', '#fda4af');
+      setStatus('Could not reach TizenBrew service after retries. Press OK to try again.', '#fda4af');
       appendLog('Gave up auto-reconnecting. Select Check & Install Update to retry.');
       return;
     }
@@ -277,7 +277,7 @@
   function connectRecoveryWS() {
     if (!isOpen) return;
     if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
-    setStatus('Connecting to TizenMilo service (' + WS_URL + ')...', '#fde68a');
+    setStatus('Connecting to TizenBrew service (' + WS_URL + ')...', '#fde68a');
     appendLog('Connecting to ' + WS_URL);
 
     try {
@@ -294,7 +294,7 @@
       opened = true;
       wsConnected = true;
       wsRetryCount = 0;
-      setStatus('Connected to TizenMilo service. Checking for updates...', '#6ee7b7');
+      setStatus('Connected to TizenBrew service. Checking for updates...', '#6ee7b7');
       appendLog('Service connected.');
       requestCheckUpdate();
     };
@@ -338,8 +338,8 @@
         } else if (p.status === 'completed') {
           isUpdating = false;
           writeBootFailCount(0);
-          setStatus('Update installed! Relaunch TizenMilo.', '#6ee7b7');
-          appendLog('Update completed! Relaunch TizenMilo.');
+          setStatus('Update installed! Relaunch TizenBrew.', '#6ee7b7');
+          appendLog('Update completed! Relaunch TizenBrew.');
         } else if (p.status === 'error') {
           isUpdating = false;
           setStatus('Update failed: ' + (p.error || 'Unknown error'), '#fda4af');
@@ -353,7 +353,7 @@
       wsConnected = false;
       if (!opened && !serviceStartAttempted) {
         serviceStartAttempted = true;
-        setStatus('Service not running. Starting TizenMilo service...', '#fda4af');
+        setStatus('Service not running. Starting TizenBrew service...', '#fda4af');
         appendLog('WebSocket connection failed. Launching service...');
         tryStartService();
       }
@@ -545,7 +545,7 @@
     badge.style.letterSpacing = '0.06em';
 
     var h1 = document.createElement('h1');
-    h1.textContent = 'TizenMilo Recovery Console';
+    h1.textContent = 'TizenBrew Recovery Console';
     h1.style.margin = '10px 0 4px 0';
     h1.style.fontSize = '34px';
     h1.style.fontWeight = '800';
@@ -593,7 +593,7 @@
     actionEls = [
       createActionCard(
         'Check & Install Update',
-        'Connect to TizenMilo service and check GitHub Releases for a newer .wgt.',
+        'Connect to TizenBrew service and check GitHub Releases for a newer .wgt.',
         triggerInstallOrCheck
       ),
       createActionCard(
@@ -606,6 +606,7 @@
         'Clear custom User-Agent & language settings and reload the app.',
         function () {
           safeStorageRemove('userAgent');
+          safeStorageRemove('tizenbrew_lang');
           safeStorageRemove('tizenmilo_lang');
           writeBootFailCount(0);
           isIntentionalExit = true;
@@ -615,7 +616,7 @@
       ),
       createActionCard(
         'Reload App Normally',
-        'Reset crash counter and reload TizenMilo.',
+        'Reset crash counter and reload TizenBrew.',
         function () {
           writeBootFailCount(0);
           isIntentionalExit = true;

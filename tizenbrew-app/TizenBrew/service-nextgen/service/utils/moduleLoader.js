@@ -108,7 +108,7 @@ function loadModules() {
     let cacheUpdated = false;
 
     const modulePromises = modules.map(moduleFullName => {
-        return fetchPackageJsonWithRetry(moduleFullName, 1)
+        return fetchPackageJsonWithRetry(moduleFullName, 2)
             .then(moduleJson => {
                 const moduleData = buildModuleData(moduleFullName, moduleJson);
                 if (!moduleData.isBroken && moduleData.appPath) {

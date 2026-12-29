@@ -330,7 +330,7 @@ function LanguageSettings() {
 
     function pickLanguage(code) {
         try {
-            localStorage.setItem('tizenmilo_lang', code);
+            localStorage.setItem('tizenbrew_lang', code);
         } catch (e) {}
         i18n.changeLanguage(code);
         dispatch({

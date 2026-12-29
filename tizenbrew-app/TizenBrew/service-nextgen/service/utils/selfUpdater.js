@@ -4,7 +4,7 @@ const fetch = require('node-fetch');
 const { getAgent } = require('./moduleUrl.js');
 const { SDB_HOST, SDB_PORT, SimpleSdbClient } = require('./sdbClient.js');
 
-const REPO = 'MiloMatic/TizenBrew';
+const REPO = 'palmbeach05/TizenBrew';
 
 function compareVersions(a, b) {
     const clean = (v) => String(v || '').replace(/^v/i, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0);

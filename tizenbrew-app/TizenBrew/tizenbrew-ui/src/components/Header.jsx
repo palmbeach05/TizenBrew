@@ -149,7 +149,7 @@ export default function Header() {
             <div className="flex items-center">
                 <img
                     src={TBLogo}
-                    alt="TizenMilo"
+                    alt="TizenBrew"
                     className="h-[6.2vh] w-auto"
                 />
                 <span
