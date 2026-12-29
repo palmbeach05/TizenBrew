@@ -15,6 +15,7 @@ const initialState = {
         updateInfo: null,
         updateStatus: null,
         launchingModule: null,
+        logs: [],
         error: {
             message: null,
             args: null,
@@ -56,6 +57,20 @@ function reducer(state, action) {
             return { ...state, sharedData: { ...state.sharedData, updateStatus: action.payload } };
         case 'SET_LAUNCHING_MODULE':
             return { ...state, sharedData: { ...state.sharedData, launchingModule: action.payload } };
+        case 'SET_LOGS': {
+            const entries = Array.isArray(action.payload) ? action.payload.slice(-300) : [];
+            return { ...state, sharedData: { ...state.sharedData, logs: entries } };
+        }
+        case 'ADD_LOG': {
+            const entry = action.payload;
+            if (!entry) return state;
+            const prev = Array.isArray(state.sharedData.logs) ? state.sharedData.logs : [];
+            const id = entry.ts + '|' + entry.level + '|' + entry.source + '|' + entry.message;
+            if (prev.some(e => (e.ts + '|' + e.level + '|' + e.source + '|' + e.message) === id)) return state;
+            const next = prev.concat([entry]);
+            if (next.length > 300) next.splice(0, next.length - 300);
+            return { ...state, sharedData: { ...state.sharedData, logs: next } };
+        }
         case 'SHOW_TOAST':
             return { ...state, toast: { id: Date.now(), ...action.payload } };
         case 'CLEAR_TOAST':

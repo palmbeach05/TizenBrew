@@ -70,6 +70,7 @@ jobs:
 
             Changes in this build:
             - Renamed back to TizenBrew.
+            - New Logs page in the app header: shows service and debugger events (CDP attach, page probe, script fetch, verify result, SDB relaunch, errors) on the TV.
             - Module scripts wait for the YouTube page DOM, then TizenBrew checks that the script started and retries or shows an error overlay if not.
             - TizenBrew no longer closes itself at startup for debug mode. It relaunches in debug mode only when you open a mod module.
             - If the debug relaunch fails, TizenBrew reopens in normal mode.

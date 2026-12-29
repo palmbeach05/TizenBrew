@@ -1,9 +1,12 @@
-> **MiloMatic base rebuild (v2.8.0).** This repo starts from MiloMatic/TizenBrew v2.1.3. TizenMilo is renamed back to TizenBrew, with stability fixes on top.
+> **MiloMatic base rebuild (v2.9.0).** This repo starts from MiloMatic/TizenBrew v2.1.3. TizenMilo is renamed back to TizenBrew, with stability fixes on top.
+>
+> - New **Logs** page in the app header. It shows debug events from the service and the module injector (CDP attach, page probe, script fetch, verify result, SDB relaunch, errors). Logs stay in memory on the TV and load when the app reconnects.
 >
 > - The module script is injected only after the YouTube page has a DOM. TizenBrew then checks that the script started (TizenTube patches `JSON.parse`) and tries again or shows an error if it did not.
 > - TizenBrew no longer closes itself at startup to turn on debug mode. It opens normally and loads the module list. It relaunches in debug mode only when you open a module that needs the debugger, then opens that module.
 > - If the debug relaunch fails, TizenBrew opens again in normal mode so the TV does not stay on a closed app.
 > - Keys typed in a text box go to the TV keyboard. Back no longer leaves the Add Module page while you type.
+> - The module injector now writes each step to the Logs page, so a failed TizenTube launch can be diagnosed from the TV.
 > - Module files are fetched with a cache-buster, so a changed TizenTube script applies on the next launch.
 > - The TizenTube script is injected as-is, with retries and a visible error if it fails. The hostname check was removed because YouTube can redirect to another host.
 > - A mod module that is launched without debug mode now relaunches TizenBrew in debug mode and then opens the module.

@@ -8,6 +8,7 @@ import { GlobalStateContext } from './components/ClientContext.jsx';
 import Client from './components/WebSocketClient.js';
 import Settings, { Change, LanguageSettings } from './pages/Settings.jsx';
 import About from './pages/About.jsx';
+import Logs from './pages/Logs.jsx';
 import UserAgentSettings from './pages/UserAgentSettings.jsx';
 import Modal from './components/ui/Modal.jsx';
 import RemoteHintsBar from './components/ui/RemoteHintsBar.jsx';
@@ -148,6 +149,7 @@ function AppShell() {
                     <Route component={UserAgentSettings} path={`${BASE_PATH}/settings/change-ua`} />
                     <Route component={LanguageSettings} path={`${BASE_PATH}/settings/language`} />
                     <Route component={About} path={`${BASE_PATH}/about`} />
+                    <Route component={Logs} path={`${BASE_PATH}/logs`} />
                     <Route default component={Home} />
                 </Router>
             </main>

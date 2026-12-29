@@ -14,7 +14,9 @@ const Events = {
     CanLaunchModules: 9,
     ModuleAction: 10,
     CheckUpdate: 11,
-    InstallUpdate: 12
+    InstallUpdate: 12,
+    LogEntry: 13,
+    LogEvent: 14
 };
 
 function registerModuleKeys(keys) {
@@ -630,6 +632,15 @@ class Client {
                     this.dispatch({ type: 'SET_LAUNCHING_MODULE', payload: null });
                 }
 
+                break;
+            }
+
+            case Events.LogEntry: {
+                if (payload && Array.isArray(payload.entries)) {
+                    this.dispatch({ type: 'SET_LOGS', payload });
+                } else if (payload && payload.entry) {
+                    this.dispatch({ type: 'ADD_LOG', payload: payload.entry });
+                }
                 break;
             }
         }

@@ -4,7 +4,8 @@ import {
     HomeIcon,
     QuestionMarkCircleIcon,
     ArrowPathIcon,
-    ArrowDownTrayIcon
+    ArrowDownTrayIcon,
+    CommandLineIcon
 } from '@heroicons/react/16/solid';
 import { useFocusable } from '@noriginmedia/norigin-spatial-navigation';
 import { useEffect, useContext, useState } from 'preact/hooks';
@@ -98,6 +99,7 @@ export default function Header() {
     const isHome = currentPath === BASE_PATH || currentPath === `${BASE_PATH}/` || currentPath === '/tizenbrew-ui/dist/' || currentPath === '/';
     const isModules = currentPath.includes('/module-manager');
     const isSettings = currentPath.includes('/settings');
+    const isLogs = currentPath.includes('/logs');
     const isAbout = currentPath.includes('/about');
 
     useEffect(() => {
@@ -228,6 +230,15 @@ export default function Header() {
                         route="/settings"
                         focusKey="HEADER_SETTINGS"
                         isActive={isSettings}
+                    />
+                </div>
+                <div className="mr-2">
+                    <NavButton
+                        icon={CommandLineIcon}
+                        label={t('header.logs', { defaultValue: 'Logs' })}
+                        route="/logs"
+                        focusKey="HEADER_LOGS"
+                        isActive={isLogs}
                     />
                 </div>
                 <div>

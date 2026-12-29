@@ -5,6 +5,7 @@ const fetch = require('node-fetch');
 const { Events } = require('./wsCommunication.js');
 const { readConfig } = require('./configuration.js');
 const { isGitHubModule, fetchModuleFile } = require('./moduleUrl.js');
+const logBus = require('./logBus.js');
 
 const modulesCache = new Map();
 let activeCdpClient = null;
@@ -115,12 +116,16 @@ function prepareDocumentStartModule(mdl, getMainWsConn, debugSession) {
     }
 
     getModuleScript(mdl)
-        .then(modFile => addDocumentStartScript(client, modFile))
+        .then(modFile => {
+            logBus.log('INFO', 'debug', 'Document-start script ready for ' + mdl.fullName + ' (' + modFile.length + ' bytes)');
+            return addDocumentStartScript(client, modFile);
+        })
         .then(() => {
             sendLaunch();
         })
         .catch(err => {
             console.error('Failed to prepare document-start script:', err && err.message ? err.message : err);
+            logBus.log('ERROR', 'debug', 'Document-start script failed for ' + mdl.fullName + ': ' + (err && err.message ? err.message : err));
             const alertExpr = `alert("Failed to load module: '${mdl.fullName}'. Please relaunch TizenBrew to try again.")`;
             addDocumentStartScript(client, alertExpr).catch(() => {});
             sendLaunch();
@@ -204,8 +209,14 @@ function startDebugging(options, attempts) {
             return;
         }
 
+        const retryErrText = err && err.message ? err.message : String(err);
+        if (currentAttempt === 1 || currentAttempt % 10 === 0) {
+            logBus.log('WARN', 'debug', 'CDP connect try ' + currentAttempt + '/' + maxAttempts + ' failed at ' + targetHost + ':' + port + ': ' + retryErrText);
+        }
+
         if (currentAttempt >= maxAttempts) {
             console.error('CDP failed after max attempts:', err && err.message ? err.message : err);
+            logBus.log('ERROR', 'debug', 'CDP failed after ' + maxAttempts + ' tries at ' + targetHost + ':' + port + ': ' + retryErrText);
             if (!isAnotherApp) {
                 inDebug.tizenDebug = false;
                 inDebug.webDebug = false;
@@ -250,6 +261,7 @@ function startDebugging(options, attempts) {
                         debugSession.watchdogTimer = null;
                     }
                 }
+                logBus.log('INFO', 'debug', 'CDP attached ' + targetHost + ':' + port + ' | session=' + (sessionId || 0) + ' | module=' + ((mdl && mdl.fullName) || 'none') + ' | mainFile=' + ((mdl && mdl.mainFile) || '') + ' | docStart=' + Boolean(mdl && mdl.evaluateScriptOnDocumentStart));
             }
 
             try {
@@ -271,6 +283,8 @@ function startDebugging(options, attempts) {
             let injectionAttempts = 0;
             let fallbackTimer = null;
             let mainContextId = null;
+            let lastProbeLogAt = 0;
+            const debugLog = (level, message) => logBus.log(level, 'debug', message);
 
             const resetInjectionForNewLaunch = () => {
                 const launchId = mdl.launchId || 0;
@@ -338,6 +352,7 @@ function startDebugging(options, attempts) {
             };
 
             const showLoadFailedOverlay = (contextId, message) => {
+                logBus.log('ERROR', 'debug', 'Overlay: ' + message);
                 const textLiteral = JSON.stringify(String(message || 'Module did not load.'));
                 const expression = "(function(){try{"
                     + "var id='tb-module-error-overlay';if(document.getElementById(id))return;"
@@ -366,6 +381,11 @@ function startDebugging(options, attempts) {
 
                 probePage(contextId)
                     .then(page => {
+                        const probeNow = Date.now();
+                        if (probeNow - lastProbeLogAt > 2500) {
+                            lastProbeLogAt = probeNow;
+                            debugLog('DEBUG', 'Probe | ' + (page ? JSON.stringify(page) : 'null'));
+                        }
                         if (!page || !page.href || page.href.indexOf('http') !== 0) {
                             injectionPending = false;
                             return;
@@ -390,8 +410,11 @@ function startDebugging(options, attempts) {
                             return;
                         }
 
+                        debugLog('INFO', 'Injecting ' + mdl.fullName + ' (try ' + (injectionAttempts + 1) + ') | href=' + page.href + ' | ready=' + page.ready + ' | head=' + page.head + ' | body=' + page.body);
+
                         return getModuleScript(mdl)
                             .then(modFile => {
+                                debugLog('INFO', 'Module script loaded (' + modFile.length + ' bytes) for ' + mdl.fullName);
                                 if (!isAnotherApp && debugSession && sessionId && sessionId !== debugSession.id) {
                                     injectionPending = false;
                                     return;
@@ -411,9 +434,12 @@ function startDebugging(options, attempts) {
                                             const exText = (ex.exception && (ex.exception.description || ex.exception.value)) || ex.text || 'Script error';
                                             throw new Error(exText);
                                         }
+                                        debugLog('INFO', 'Script evaluated; verifying startup...');
                                         return delay(600).then(() => probePage(contextId)).then(after => {
                                             // TizenTube patches JSON.parse when it starts. If the
                                             // script stopped before that, try again.
+                                            const ok = Boolean(after && (after.loaded || !after.nativeParse));
+                                            debugLog(ok ? 'INFO' : 'WARN', 'Verify | ' + JSON.stringify(after) + ' | evalSubtype=' + (evalRes && evalRes.result && evalRes.result.subtype));
                                             if (!after || (!after.loaded && after.nativeParse)) {
                                                 throw new Error('Module script stopped before it started');
                                             }
@@ -421,6 +447,7 @@ function startDebugging(options, attempts) {
                                             injectedLaunchId = mdl.launchId || 0;
                                             injectionPending = false;
                                             injectionAttempts = 0;
+                                            debugLog('INFO', 'Module script started OK: ' + mdl.fullName);
                                         });
                                     });
                             });
@@ -432,11 +459,13 @@ function startDebugging(options, attempts) {
                         const errText = err && err.message ? err.message : String(err);
                         console.error('Failed to inject module script:', errText);
                         injectionAttempts += 1;
+                        debugLog('WARN', 'Injection try ' + injectionAttempts + '/4 failed for ' + mdl.fullName + ': ' + errText);
                         if (injectionAttempts < 4) {
                             // The page may still be loading. The timer below tries again.
                             return;
                         }
                         injectionFailed = true;
+                        debugLog('ERROR', 'Module injection failed after 4 tries: ' + errText);
                         showLoadFailedOverlay(contextId, `Failed to load ${mdl.fullName}: ${errText}. Check the TV network and relaunch TizenBrew.`);
                     });
             };
@@ -445,6 +474,7 @@ function startDebugging(options, attempts) {
                 const ctx = msg && msg.context;
                 if (!isInjectionContext(ctx)) return;
                 mainContextId = ctx.id;
+                debugLog('DEBUG', 'Page context created | id=' + ctx.id + ' | name=' + (ctx.name || '') + ' | origin=' + (ctx.origin || ''));
                 // Do not run the module script at once. Wait until the page has
                 // started to build its DOM, then inject into this context.
                 if (mdl && mdl.name !== '' && mdl.packageType === 'mods' && !mdl.evaluateScriptOnDocumentStart) {
@@ -457,6 +487,7 @@ function startDebugging(options, attempts) {
 
             client.on('Runtime.executionContextsCleared', () => {
                 mainContextId = null;
+                debugLog('DEBUG', 'Page contexts cleared (page navigation)');
             });
 
             // Fallback: if the page context was created before CDP attached, or the
@@ -486,6 +517,7 @@ function startDebugging(options, attempts) {
                     clearInterval(fallbackTimer);
                     fallbackTimer = null;
                 }
+                debugLog('INFO', 'CDP disconnected | session=' + (sessionId || 0));
                 if (isAnotherApp) return;
 
                 if (activeCdpClient === client) {

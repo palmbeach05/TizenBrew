@@ -11,7 +11,8 @@
         "home": "Home",
         "modules": "Modules",
         "settings": "Settings",
-        "about": "About"
+        "about": "About",
+        "logs": "Logs"
     },
     "ui": {
         "installedModules": "Installed Modules",
@@ -41,6 +42,9 @@
         "autolaunchUpdated": "Autolaunch setting updated.",
         "languageUpdated": "Language updated.",
         "serviceBadge": "Service",
+        "diagnosticLogs": "Diagnostic Logs",
+        "logsHint": "Logs stay on the TV. Open this page after you come back from YouTube to see what the debugger did. Newest entry is first.",
+        "noLogs": "No logs yet.",
         "exampleNpm": "e.g. @foxreis/tizentube",
         "exampleGh": "e.g. reisxd/TizenTube",
         "manageDesc": "Add new modules or select an installed module to remove it.",

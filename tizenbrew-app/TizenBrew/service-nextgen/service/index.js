@@ -29,6 +29,7 @@ module.exports.onStart = function () {
     const { checkForUpdate, installUpdate } = require('./utils/selfUpdater.js');
     const { SDB_HOST, SDB_PORT, SimpleSdbClient, delay } = require('./utils/sdbClient.js');
     const { Connection, Events } = require('./utils/wsCommunication.js');
+    const logBus = require('./utils/logBus.js');
 
     let WebSocket;
     if (process.version === 'v4.4.3') {
@@ -44,6 +45,13 @@ module.exports.onStart = function () {
         const platformVersion = tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version');
         isTizen3 = typeof platformVersion === 'string' && platformVersion.indexOf('3.0') === 0;
     } catch (e) {}
+
+    try {
+        const appInfo = tizen.application.getAppInfo();
+        logBus.log('INFO', 'service', 'TizenBrew service started | version=' + ((appInfo && appInfo.version) || '?') + ' | tizen3=' + isTizen3);
+    } catch (e) {
+        logBus.log('INFO', 'service', 'TizenBrew service started');
+    }
 
     // HTTP Proxy for modules
     app.all('*', (req, res) => {
@@ -105,6 +113,14 @@ module.exports.onStart = function () {
         mainWsConn = wsConn;
     }
 
+    // Push each new log entry to the open TizenBrew app, so the Logs page updates live.
+    logBus.subscribe((entry) => {
+        const conn = getMainWsConn();
+        if (conn && conn.isReady) {
+            conn.send(conn.Event(Events.LogEntry, { entry }));
+        }
+    });
+
     function refreshCanLaunchInDebugStatus() {
         return fetch('http://127.0.0.1:8001/api/v2/', { timeout: 4000 })
             .then(res => res.json())
@@ -115,10 +131,24 @@ module.exports.onStart = function () {
                     (dev.developerIP === '127.0.0.1' || dev.developerIP === '1.0.0.127') &&
                     String(dev.developerMode) === '1'
                 );
+                let devInfo = null;
+                if (dev) {
+                    devInfo = {
+                        name: dev.name,
+                        modelName: dev.modelName,
+                        model: dev.model,
+                        version: dev.version,
+                        firmwareVersion: dev.firmwareVersion,
+                        developerMode: dev.developerMode,
+                        developerIP: dev.developerIP
+                    };
+                }
+                logBus.log('DEBUG', 'debug', '8001 status | canLaunchInDebug=' + canLaunchInDebug + ' | device=' + JSON.stringify(devInfo));
                 return canLaunchInDebug;
             })
-            .catch(() => {
+            .catch(err => {
                 canLaunchInDebug = false;
+                logBus.log('WARN', 'debug', '8001 status check failed: ' + (err && err.message ? err.message : err));
                 return canLaunchInDebug;
             });
     }
@@ -233,6 +263,11 @@ module.exports.onStart = function () {
         const promise = loadModules()
             .then(modules => {
                 modulesCache = modules;
+                const brokenCount = Array.isArray(modules) ? modules.filter(m => m && m.isBroken).length : 0;
+                logBus.log(brokenCount > 0 ? 'WARN' : 'INFO', 'modules',
+                    'Modules loaded: ' + (Array.isArray(modules) ? modules.length : 0) +
+                    (brokenCount > 0 ? ' | broken=' + brokenCount : '') +
+                    ' | ' + (Array.isArray(modules) ? modules.map(m => (m.appName || m.name || '?') + '@' + (m.version || '?') + (m.isBroken ? '(broken)' : '')).join(', ') : ''));
                 launchAutoStartServices(modules);
                 scheduleModulesRetry(modules);
                 pushModulesUpdate(modules);
@@ -240,6 +275,7 @@ module.exports.onStart = function () {
             })
             .catch(err => {
                 console.error('loadModules failed:', err && err.message ? err.message : err);
+                logBus.log('ERROR', 'modules', 'loadModules failed: ' + (err && err.message ? err.message : err));
                 scheduleModulesRetry([{ isBroken: true }]);
                 return modulesCache || [];
             });
@@ -292,6 +328,7 @@ module.exports.onStart = function () {
             closeActiveDebugSdb();
             const sdb = new SimpleSdbClient(SDB_HOST, SDB_PORT);
             activeDebugSdb = sdb;
+            logBus.log('INFO', 'sdb', 'SDB connect ' + SDB_HOST + ':' + SDB_PORT + ' (try ' + attempt + '/' + maxAttempts + ') to launch ' + appId + ' in debug mode');
 
             return sdb.connect(2, 600)
                 .then(() => {
@@ -307,6 +344,7 @@ module.exports.onStart = function () {
                     }
 
                     console.log(`SDB debug launched ${appId} on port ${result.port}`);
+                    logBus.log('INFO', 'sdb', 'SDB debug launch OK | app=' + appId + ' | debug port=' + result.port + ' | deviceIP=' + deviceIP);
                     debugSession.state = 'attaching';
                     startDebugging({
                         port: result.port,
@@ -329,6 +367,7 @@ module.exports.onStart = function () {
                         return;
                     }
                     console.error(`SDB debug launch attempt ${attempt}/${maxAttempts} failed:`, err && err.message ? err.message : err);
+                    logBus.log('WARN', 'sdb', 'SDB debug launch try ' + attempt + '/' + maxAttempts + ' failed: ' + (err && err.message ? err.message : err));
                     if (attempt < maxAttempts) {
                         return delay(attempt * 900).then(() => attemptLaunch(attempt + 1));
                     }
@@ -344,8 +383,13 @@ module.exports.onStart = function () {
                         debugSession.watchdogTimer = null;
                     }
                     // Open TizenBrew again in normal mode so the TV does not sit on an empty screen.
+                    logBus.log('ERROR', 'sdb', 'All SDB debug launches failed; reopening TizenBrew in normal mode');
                     try {
-                        tizen.application.launch(appId, () => {}, () => {});
+                        tizen.application.launch(
+                            appId,
+                            () => logBus.log('INFO', 'service', 'TizenBrew reopened in normal mode'),
+                            (e) => logBus.log('ERROR', 'service', 'Failed to reopen TizenBrew: ' + (e && e.message ? e.message : e))
+                        );
                     } catch (e) {
                         console.error('Failed to reopen TizenBrew after debug relaunch failure:', e && e.message ? e.message : e);
                     }
@@ -367,6 +411,7 @@ module.exports.onStart = function () {
             now - debugSession.startedAt < 12000
         ) {
             console.log('Debug relaunch already in progress, coalescing duplicate request');
+            logBus.log('DEBUG', 'debug', 'Duplicate debug relaunch request ignored (one is already in progress)');
             return;
         }
 
@@ -387,6 +432,7 @@ module.exports.onStart = function () {
         const sessionId = debugSession.id;
         debugSession.state = 'relaunching';
         debugSession.startedAt = now;
+        logBus.log('INFO', 'debug', 'Debug relaunch scheduled | session=' + sessionId + ' | tvIP=' + tvIP + ' | currentModule=' + (currentModule.fullName || 'none'));
 
         // Pre-mark tizenDebug so the newly launched debug app won't race GetDebugStatus and loop
         inDebug.tizenDebug = true;
@@ -398,6 +444,7 @@ module.exports.onStart = function () {
         debugSession.watchdogTimer = setTimeout(() => {
             if (debugSession.id === sessionId && debugSession.state !== 'attached') {
                 console.error('Debug relaunch watchdog expired, resetting session state');
+                logBus.log('ERROR', 'debug', 'Debug relaunch watchdog expired after 30s (debug attach did not finish)');
                 debugSession.state = 'idle';
                 inDebug.tizenDebug = false;
                 inDebug.webDebug = false;
@@ -460,12 +507,15 @@ module.exports.onStart = function () {
 
     wsServer.on('connection', (ws) => {
         const wsConn = new Connection(ws);
+        logBus.log('DEBUG', 'ws', 'UI WebSocket connected');
 
         ws.on('error', (err) => {
             console.error('WebSocket client error:', err && err.message ? err.message : err);
+            logBus.log('WARN', 'ws', 'WebSocket client error: ' + (err && err.message ? err.message : err));
         });
 
         ws.on('close', () => {
+            logBus.log('DEBUG', 'ws', 'UI WebSocket closed');
             if (mainWsConn === wsConn) {
                 mainWsConn = null;
             }
@@ -518,11 +568,14 @@ module.exports.onStart = function () {
                     setMainWsConn(wsConn);
                     drainQueuedEvents(wsConn);
                     wsConn.send(wsConn.Event(Events.GetDebugStatus, inDebug));
+                    wsConn.send(wsConn.Event(Events.LogEntry, { entries: logBus.getLogs() }));
                     break;
                 }
                 case Events.CanLaunchInDebug: {
                     setMainWsConn(wsConn);
+                    logBus.log('INFO', 'debug', 'CanLaunchInDebug requested by app');
                     refreshCanLaunchInDebugStatus().then((status) => {
+                        logBus.log('INFO', 'debug', 'CanLaunchInDebug result: ' + status);
                         wsConn.send(wsConn.Event(Events.CanLaunchInDebug, status));
                     });
                     break;
@@ -530,6 +583,7 @@ module.exports.onStart = function () {
                 case Events.ReLaunchInDebug: {
                     setMainWsConn(wsConn);
                     const tvIP = payload && payload.tvIP ? payload.tvIP : '127.0.0.1';
+                    logBus.log('INFO', 'debug', 'ReLaunchInDebug requested by app | tvIP=' + tvIP);
                     scheduleDebugRelaunch(ws, tvIP);
                     // Send ACK so UI knows service received ReLaunchInDebug BEFORE calling exit()
                     wsConn.send(wsConn.Event(Events.ReLaunchInDebug, { ack: true }));
@@ -577,6 +631,7 @@ module.exports.onStart = function () {
                     currentModule.moduleType = mdl.moduleType || '';
                     currentModule.packageType = mdl.packageType || '';
                     currentModule.serviceFile = mdl.serviceFile || '';
+                    logBus.log('INFO', 'service', 'LaunchModule | ' + (mdl.fullName || '?') + ' | name=' + (mdl.name || '?') + ' | version=' + (mdl.version || '?') + ' | type=' + (mdl.packageType || '?') + ' | main=' + (mdl.mainFile || 'none') + ' | url=' + (mdl.appPath || 'none'));
 
                     if (mdl.packageType === 'app') {
                         currentModule.mainFile = '';
@@ -675,6 +730,7 @@ module.exports.onStart = function () {
                     wsConn.isReady = true;
                     setMainWsConn(wsConn);
                     drainQueuedEvents(wsConn);
+                    wsConn.send(wsConn.Event(Events.LogEntry, { entries: logBus.getLogs() }));
                     break;
                 }
                 case Events.CheckUpdate: {

@@ -45,7 +45,9 @@ const Events = {
     CanLaunchModules: 9,
     ModuleAction: 10,
     CheckUpdate: 11,
-    InstallUpdate: 12
+    InstallUpdate: 12,
+    LogEntry: 13,
+    LogEvent: 14
 };
 
 module.exports = {
