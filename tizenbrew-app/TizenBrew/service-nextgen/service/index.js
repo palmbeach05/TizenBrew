@@ -25,7 +25,7 @@ module.exports.onStart = function () {
     const loadModules = require('./utils/moduleLoader.js');
     const startDebugging = require('./utils/debugger.js');
     const startService = require('./utils/serviceLauncher.js');
-    const { resolveModuleUrl, getFetchOptions } = require('./utils/moduleUrl.js');
+    const { fetchModuleFile, normalizeModuleName } = require('./utils/moduleUrl.js');
     const { checkForUpdate, installUpdate } = require('./utils/selfUpdater.js');
     const { SDB_HOST, SDB_PORT, SimpleSdbClient, delay } = require('./utils/sdbClient.js');
     const { Connection, Events } = require('./utils/wsCommunication.js');
@@ -62,11 +62,8 @@ module.exports.onStart = function () {
             }
 
             const moduleFilePath = req.url.replace(`/module/${encodedModuleName}/`, '');
-            fetch(resolveModuleUrl(moduleName, moduleFilePath), getFetchOptions(moduleName, 12000))
+            fetchModuleFile(moduleName, moduleFilePath, 12000)
                 .then(fetchRes => {
-                    if (!fetchRes.ok) {
-                        return res.status(fetchRes.status).send('Failed to fetch module asset');
-                    }
                     res.setHeader('Access-Control-Allow-Origin', '*');
                     const ext = path.basename(moduleFilePath).split('.').slice(-1)[0].split('?')[0];
                     if (ext) {
@@ -638,14 +635,17 @@ module.exports.onStart = function () {
                     const config = readConfig();
                     switch (action) {
                         case 'add': {
-                            if (typeof module === 'string' && module.length > 0 && config.modules.indexOf(module) === -1) {
-                                config.modules.push(module);
+                            const normalized = normalizeModuleName(module);
+                            if (normalized && config.modules.map(normalizeModuleName).indexOf(normalized) === -1) {
+                                config.modules.push(normalized);
                                 writeConfig(config);
+                                console.log('Module added:', normalized);
                             }
                             break;
                         }
                         case 'remove': {
-                            const index = config.modules.indexOf(module);
+                            const normalized = normalizeModuleName(module) || module;
+                            const index = config.modules.map(normalizeModuleName).indexOf(normalized);
                             if (index !== -1) {
                                 config.modules.splice(index, 1);
                                 writeConfig(config);

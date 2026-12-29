@@ -13,6 +13,15 @@ function getDefaultConfig() {
     };
 }
 
+function normalizeModuleEntry(entry) {
+    if (typeof entry === 'string') return entry.trim();
+    if (entry && typeof entry === 'object') {
+        const name = entry.name || entry.module || entry.fullName || '';
+        return typeof name === 'string' ? name.trim() : '';
+    }
+    return '';
+}
+
 function normalizeConfig(raw) {
     const defaults = getDefaultConfig();
     if (!raw || typeof raw !== 'object') {
@@ -20,7 +29,7 @@ function normalizeConfig(raw) {
     }
     return {
         modules: Array.isArray(raw.modules)
-            ? raw.modules.filter(m => typeof m === 'string' && m.length > 0)
+            ? raw.modules.map(normalizeModuleEntry).filter(m => m.length > 0)
             : defaults.modules,
         autoLaunchServiceList: Array.isArray(raw.autoLaunchServiceList)
             ? raw.autoLaunchServiceList.filter(m => typeof m === 'string' && m.length > 0)

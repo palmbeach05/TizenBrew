@@ -1,8 +1,7 @@
 "use strict";
 
 const vm = require('vm');
-const fetch = require('node-fetch');
-const { resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
+const { fetchModuleFile } = require('./moduleUrl.js');
 
 function startService(mdl, services) {
     if (!mdl || !mdl.fullName || !mdl.serviceFile) {
@@ -35,11 +34,8 @@ function startService(mdl, services) {
     sandbox['tizen'] = global.tizen;
     sandbox['module'] = { exports: {} };
 
-    fetch(resolveModuleUrl(mdl.fullName, mdl.serviceFile), getFetchOptions(mdl.fullName, 10000))
-        .then(res => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return res.text();
-        })
+    fetchModuleFile(mdl.fullName, mdl.serviceFile, 10000)
+        .then(res => res.text())
         .then(script => {
             const ctx = vm.createContext(sandbox);
             services.set(mdl.fullName, {

@@ -21,6 +21,26 @@ export default function ModuleManager() {
     const { t } = useTranslation();
     const modules = state?.sharedData?.modules || [];
 
+    // After an add, tell the user when the new module could not load.
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const pending = window.__tbPendingAdd;
+        if (!pending) return;
+        const found = modules.find(m => m && m.fullName && String(m.fullName).toLowerCase() === pending.toLowerCase());
+        if (!found) return;
+        window.__tbPendingAdd = null;
+        if (found.isBroken) {
+            dispatch({
+                type: 'SHOW_TOAST',
+                payload: {
+                    message: t('ui.moduleFailed', { defaultValue: 'Module did not load. Check the name and the TV network.' }),
+                    variant: 'error',
+                    duration: 6000
+                }
+            });
+        }
+    }, [modules]);
+
     function handleRemoveModule(module) {
         dispatch({
             type: 'OPEN_MODAL',
@@ -135,7 +155,11 @@ export default function ModuleManager() {
                                             <h3 className="text-[2.2vh] font-bold text-white truncate leading-tight">
                                                 {module.appName}
                                             </h3>
-                                            {module.version && (
+                                            {module.isBroken ? (
+                                                <span className="inline-block mt-1 text-xs font-medium px-2 py-0.5 rounded-md bg-rose-900/60 text-rose-200 border border-rose-700/70">
+                                                    {t('ui.moduleFailedShort', { defaultValue: 'Failed to load' })}
+                                                </span>
+                                            ) : module.version && (
                                                 <span className="inline-block mt-1 text-xs font-medium px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 border border-slate-700/70">
                                                     v{module.version}
                                                 </span>
@@ -181,6 +205,29 @@ function FormButton({ children, onClick, focusKey, variant = 'secondary' }) {
     );
 }
 
+function normalizeModuleInput(value, type) {
+    let v = String(value || '').trim();
+    if (!v) return '';
+
+    if (type === 'gh') {
+        v = v.replace(/^https?:\/\//i, '');
+        v = v.replace(/^(www\.)?github\.com\//i, '');
+        v = v.replace(/^gh\//i, '');
+        v = v.replace(/[?#].*$/, '');
+        v = v.replace(/\.git$/i, '');
+        v = v.replace(/^\/+|\/+$/g, '');
+        const treeMatch = v.match(/^([^/]+\/[^/]+)\/tree\/(.+)$/i);
+        if (treeMatch) v = `${treeMatch[1]}@${treeMatch[2]}`;
+        return v ? `gh/${v}` : '';
+    }
+
+    v = v.replace(/^https?:\/\/(www\.)?npmjs\.com\/package\//i, '');
+    v = v.replace(/^npm\//i, '');
+    v = v.replace(/[?#].*$/, '');
+    v = v.replace(/^\/+|\/+$/g, '');
+    return v ? `npm/${v}` : '';
+}
+
 function AddModule() {
     const [name, setName] = useState('');
     const loc = useLocation();
@@ -205,24 +252,37 @@ function AddModule() {
     }, []);
 
     function handleSubmit() {
-        const trimmed = name.trim();
-        if (!trimmed) {
+        const normalized = normalizeModuleInput(name, moduleType);
+        if (!normalized) {
             if (inputRef.current) inputRef.current.focus();
             return;
         }
 
-        if (state.client) {
-            state.client.send({
-                type: Events.ModuleAction,
+        if (!state.client) {
+            dispatch({
+                type: 'SHOW_TOAST',
                 payload: {
-                    action: 'add',
-                    module: `${moduleType}/${trimmed}`
+                    message: t('ui.serviceNotConnected', { defaultValue: 'Service is not connected yet.' }),
+                    variant: 'error'
                 }
             });
-            state.client.send({
-                type: Events.GetModules,
-                payload: true
-            });
+            return;
+        }
+
+        state.client.send({
+            type: Events.ModuleAction,
+            payload: {
+                action: 'add',
+                module: normalized
+            }
+        });
+        state.client.send({
+            type: Events.GetModules,
+            payload: true
+        });
+
+        if (typeof window !== 'undefined') {
+            window.__tbPendingAdd = normalized;
         }
 
         dispatch({
@@ -276,7 +336,7 @@ function AddModule() {
                         onInput={(e) => setName(e.target.value)}
                         onChange={(e) => setName(e.target.value)}
                         onKeyDown={(e) => {
-                            if (e.keyCode === 13) {
+                            if (e.keyCode === 13 || e.keyCode === 65376) {
                                 e.preventDefault();
                                 handleSubmit();
                             }

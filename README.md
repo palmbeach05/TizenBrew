@@ -1,4 +1,7 @@
-> **MiloMatic base rebuild (v2.5.0).** This repo starts from MiloMatic/TizenBrew v2.1.3. TizenMilo is renamed back to TizenBrew, with stability fixes on top.
+> **MiloMatic base rebuild (v2.6.0).** This repo starts from MiloMatic/TizenBrew v2.1.3. TizenMilo is renamed back to TizenBrew, with stability fixes on top.
+>
+> - Adding a module accepts short names, full GitHub URLs and npm links. The service also tries jsDelivr when GitHub raw is blocked on the TV network.
+> - Failed modules show a "Failed to load" label and a message.
 >
 > - Debug relaunch is limited to once per 30 seconds, so the app does not close in a loop.
 > - The module list loads without pressing Refresh: the service retries failed modules, pushes a changed list to the app, and the app keeps polling while a module is broken.

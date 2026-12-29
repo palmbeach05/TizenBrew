@@ -4,7 +4,7 @@ const CDP = require('chrome-remote-interface');
 const fetch = require('node-fetch');
 const { Events } = require('./wsCommunication.js');
 const { readConfig } = require('./configuration.js');
-const { isGitHubModule, resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
+const { isGitHubModule, fetchModuleFile } = require('./moduleUrl.js');
 
 const modulesCache = new Map();
 let activeCdpClient = null;
@@ -51,11 +51,8 @@ function getModuleScript(mdl) {
         return Promise.resolve(cached.code);
     }
 
-    return fetch(resolveModuleUrl(mdl.fullName, mdl.mainFile), getFetchOptions(mdl.fullName, 10000))
-        .then(res => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return res.text();
-        })
+    return fetchModuleFile(mdl.fullName, mdl.mainFile, 10000)
+        .then(res => res.text())
         .then(modFile => {
             modulesCache.set(mdl.fullName, {
                 version: mdl.version || '',

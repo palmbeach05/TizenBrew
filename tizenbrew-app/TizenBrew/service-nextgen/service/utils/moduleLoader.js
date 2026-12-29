@@ -2,7 +2,7 @@
 
 const { readConfig, readModulesDiskCache, writeModulesDiskCache } = require('./configuration.js');
 const fetch = require('node-fetch');
-const { resolveModuleUrl, getFetchOptions } = require('./moduleUrl.js');
+const { fetchModuleFile, normalizeModuleName } = require('./moduleUrl.js');
 
 function parseModuleIdentifier(moduleFullName) {
     const slashIdx = moduleFullName.indexOf('/');
@@ -65,11 +65,8 @@ function buildModuleData(moduleFullName, moduleJson) {
 }
 
 function fetchPackageJsonWithRetry(moduleFullName, retriesLeft) {
-    return fetch(resolveModuleUrl(moduleFullName, 'package.json'), getFetchOptions(moduleFullName, 7000))
-        .then(res => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return res.json();
-        })
+    return fetchModuleFile(moduleFullName, 'package.json', 7000)
+        .then(res => res.json())
         .catch(err => {
             if (retriesLeft > 0) {
                 return new Promise(resolve => setTimeout(resolve, 600))
@@ -107,7 +104,8 @@ function loadModules() {
     const diskCache = readModulesDiskCache();
     let cacheUpdated = false;
 
-    const modulePromises = modules.map(moduleFullName => {
+    const modulePromises = modules.map(rawModuleFullName => {
+        const moduleFullName = normalizeModuleName(rawModuleFullName) || rawModuleFullName;
         return fetchPackageJsonWithRetry(moduleFullName, 2)
             .then(moduleJson => {
                 const moduleData = buildModuleData(moduleFullName, moduleJson);

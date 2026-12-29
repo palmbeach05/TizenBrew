@@ -34,6 +34,8 @@
         "checkingUpdates": "Checking for updates...",
         "serviceNotConnected": "Service is not connected yet.",
         "moduleAdded": "Module added! Reloading list...",
+        "moduleFailed": "Module did not load. Check the name and the TV network.",
+        "moduleFailedShort": "Failed to load",
         "moduleRemoved": "{{name}} removed.",
         "autolaunchUpdated": "Autolaunch setting updated.",
         "languageUpdated": "Language updated.",
