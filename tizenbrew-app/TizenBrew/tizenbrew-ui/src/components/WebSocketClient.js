@@ -121,6 +121,7 @@ class Client {
         this.connectAttempt = 0;
         this.canLaunchRetryCount = 0;
         this.modulesRetryCount = 0;
+        this.brokenModuleRetryCount = 0;
 
         this.reconnectTimer = null;
         this.modulesPollTimer = null;
@@ -505,6 +506,22 @@ class Client {
                 const modules = Array.isArray(payload) ? payload : (payload.modules || []);
                 const defaultModule = Array.isArray(payload) ? '' : (payload.defaultModule || '');
                 const rateLimitedModules = Array.isArray(payload) ? [] : (payload.rateLimitedModules || []);
+
+                // If some modules failed to load (for example because the TV
+                // network was not ready), keep asking for the list. The service
+                // also retries and pushes the list when it changes.
+                const hasBrokenModule = modules.some(m => m && (m.isBroken || !m.appPath));
+                if (hasBrokenModule && this.brokenModuleRetryCount < 30) {
+                    this.brokenModuleRetryCount += 1;
+                    this.modulesPollTimer = setTimeout(() => {
+                        this.modulesPollTimer = null;
+                        if (!this.destroyed) {
+                            this.send({ type: Events.GetModules });
+                        }
+                    }, 3000);
+                } else if (!hasBrokenModule) {
+                    this.brokenModuleRetryCount = 0;
+                }
 
                 this.dispatch({ type: 'SET_MODULES', payload: modules });
                 this.dispatch({ type: 'SET_DEFAULT_MODULE', payload: defaultModule });

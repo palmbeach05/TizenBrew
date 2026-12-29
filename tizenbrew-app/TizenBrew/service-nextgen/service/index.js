@@ -237,7 +237,9 @@ module.exports.onStart = function () {
     const queuedEvents = [];
     let modulesCache = loadModules.getCachedModulesForConfig();
     let modulesLoadPromise = null;
-    let autoLaunchedServices = false;
+    let modulesRetryTimer = null;
+    let modulesRetryAttempt = 0;
+    let lastModulesSignature = '';
 
     const currentModule = {
         name: '',
@@ -270,19 +272,55 @@ module.exports.onStart = function () {
         return [];
     }
 
-    function launchAutoStartServices(modules) {
-        if (autoLaunchedServices || !Array.isArray(modules)) return;
-        autoLaunchedServices = true;
+    function modulesSignature(modules) {
+        if (!Array.isArray(modules)) return '';
+        return modules.map(m => [
+            m.fullName || '',
+            m.appName || '',
+            m.version || '',
+            m.appPath || '',
+            m.isBroken ? '1' : '0',
+            m.rateLimited ? '1' : '0'
+        ].join('|')).join(';;');
+    }
 
+    function launchAutoStartServices(modules) {
+        if (!Array.isArray(modules)) return;
         const serviceModuleList = normalizeServiceAutoLaunchList(readConfig().autoLaunchServiceList);
-        if (serviceModuleList.length > 0) {
-            serviceModuleList.forEach(moduleId => {
-                const service = modules.find(m => m.fullName === moduleId || m.name === moduleId);
-                if (service && service.serviceFile) {
-                    startService(service, services);
-                }
-            });
+        if (serviceModuleList.length === 0) return;
+        serviceModuleList.forEach(moduleId => {
+            const service = modules.find(m => (m.fullName === moduleId || m.name === moduleId) && m.serviceFile);
+            if (!service || !service.serviceFile || service.isBroken) return;
+            const existing = services.get(service.fullName);
+            if (!existing) {
+                startService(service, services);
+            } else if (existing.hasCrashed && !existing.isLoading) {
+                services.delete(service.fullName);
+                startService(service, services);
+            }
+        });
+    }
+
+    // If the TV network was not ready at boot, some modules load as broken
+    // ("Unknown Module"). Retry them in the background until they load.
+    function scheduleModulesRetry(modules) {
+        const hasBroken = Array.isArray(modules) && modules.some(m => m && m.isBroken);
+        if (!hasBroken) {
+            modulesRetryAttempt = 0;
+            if (modulesRetryTimer) {
+                clearTimeout(modulesRetryTimer);
+                modulesRetryTimer = null;
+            }
+            return;
         }
+        if (modulesRetryTimer || modulesRetryAttempt >= 6) return;
+        modulesRetryAttempt += 1;
+        const delayMs = Math.min(30000, 2000 * modulesRetryAttempt);
+        logBus.log('WARN', 'moduleLoader', 'Some modules failed to load, retry ' + modulesRetryAttempt + '/6 in ' + delayMs + 'ms');
+        modulesRetryTimer = setTimeout(() => {
+            modulesRetryTimer = null;
+            refreshModules(false);
+        }, delayMs);
     }
 
     function refreshModules(force) {
@@ -296,10 +334,13 @@ module.exports.onStart = function () {
             .then(modules => {
                 modulesCache = modules;
                 launchAutoStartServices(modules);
+                scheduleModulesRetry(modules);
+                pushModulesUpdate(modules);
                 return modules;
             })
             .catch(err => {
                 logBus.log('ERROR', 'moduleLoader', 'loadModules failed: ' + (err && err.message ? err.message : err));
+                scheduleModulesRetry([{ isBroken: true }]);
                 return modulesCache || [];
             });
 
@@ -437,7 +478,7 @@ module.exports.onStart = function () {
         inDebug.appDebug = false;
         inDebug.rwiDebug = false;
 
-        // Safety watchdog: if debug attach never completes within 26s, reset to idle
+        // Safety watchdog: if debug attach never completes within 30s, reset to idle
         debugSession.watchdogTimer = setTimeout(() => {
             if (debugSession.id === sessionId && debugSession.state !== 'attached') {
                 logBus.log('ERROR', 'debug', 'Debug relaunch watchdog expired, resetting session state');
@@ -448,7 +489,7 @@ module.exports.onStart = function () {
                 inDebug.rwiDebug = false;
                 debugSession.watchdogTimer = null;
             }
-        }, 26000);
+        }, 30000);
 
         let triggered = false;
         const triggerLaunch = (delayMs) => {
@@ -465,18 +506,18 @@ module.exports.onStart = function () {
         };
 
         // Best signal: wait until the exiting UI closes its WebSocket, then wait
-        // 1500ms for Tizen app teardown. If the old copy is still closing when the
+        // 2500ms for Tizen app teardown. If the old copy is still closing when the
         // debug copy starts, it can close the new copy too.
         if (ws && typeof ws.once === 'function') {
             ws.once('close', () => {
-                triggerLaunch(1500);
+                triggerLaunch(2500);
             });
         }
 
         // Fallback if WS close frame is delayed or missed
         debugSession.relaunchTimer = setTimeout(() => {
-            triggerLaunch(1500);
-        }, 2000);
+            triggerLaunch(2500);
+        }, 3000);
     }
 
     function drainQueuedEvents(wsConn) {
@@ -487,13 +528,24 @@ module.exports.onStart = function () {
     }
 
     function sendModules(wsConn, modules) {
+        if (!Array.isArray(modules)) modules = [];
+        lastModulesSignature = modulesSignature(modules);
         const cfg = readConfig();
-        const rateLimitedModules = modules.filter(m => m.rateLimited).map(m => m.name);
+        const rateLimitedModules = modules.filter(m => m && m.rateLimited).map(m => m.name);
         wsConn.send(wsConn.Event(Events.GetModules, {
             modules,
             defaultModule: cfg.defaultModule || '',
             rateLimitedModules
         }));
+    }
+
+    // Push a fresh module list to the open UI only when it changed.
+    function pushModulesUpdate(modules) {
+        if (!Array.isArray(modules)) return;
+        const conn = getMainWsConn();
+        if (!conn || !conn.isReady) return;
+        if (modulesSignature(modules) === lastModulesSignature) return;
+        sendModules(conn, modules);
     }
 
     wsServer.on('connection', (ws) => {
@@ -586,14 +638,15 @@ module.exports.onStart = function () {
                         });
                     } else if (Array.isArray(modulesCache)) {
                         sendModules(wsConn, modulesCache);
-                        // If a background refresh is still running, push fresh list once it lands
-                        if (modulesLoadPromise) {
-                            modulesLoadPromise.then(freshModules => {
-                                if (wsConn.isOpen() && Array.isArray(freshModules)) {
-                                    sendModules(wsConn, freshModules);
-                                }
-                            });
-                        }
+                        // Always refresh in the background, even if a boot refresh
+                        // already finished. The boot refresh can fail when the TV
+                        // network is still coming up; the fresh list is pushed if
+                        // it differs from the cached one.
+                        refreshModules(false).then(freshModules => {
+                            if (wsConn.isOpen() && Array.isArray(freshModules)) {
+                                pushModulesUpdate(freshModules);
+                            }
+                        });
                     } else {
                         refreshModules(false).then(modules => {
                             sendModules(wsConn, modules);
