@@ -322,13 +322,21 @@ class Client {
         const alreadyDebugging = payload.rwiDebug || payload.webDebug || payload.appDebug || payload.tizenDebug;
         if (alreadyDebugging) return false;
 
+        // Store the last relaunch time in localStorage, not sessionStorage.
+        // sessionStorage can be lost when the app exits for the relaunch, and
+        // then every start relaunches again: the app closes in a loop.
         const relaunchKey = 'tizenbrew_debug_relaunch_attempt';
-        const lastAttempt = Number(sessionStorage.getItem(relaunchKey) || 0);
         const now = Date.now();
+        let lastAttempt = 0;
+        try {
+            lastAttempt = Number(window.localStorage.getItem(relaunchKey) || 0);
+        } catch (e) {}
 
-        if (now - lastAttempt < 15000) return false;
+        if (now - lastAttempt < 30000) return false;
 
-        sessionStorage.setItem(relaunchKey, String(now));
+        try {
+            window.localStorage.setItem(relaunchKey, String(now));
+        } catch (e) {}
         return true;
     }
 
@@ -471,14 +479,18 @@ class Client {
 
             case Events.GetModules: {
                 if (payload === null || payload === undefined) {
-                    if (this.modulesRetryCount < 15) {
-                        this.modulesRetryCount += 1;
-                        if (this.modulesPollTimer) clearTimeout(this.modulesPollTimer);
-                        this.modulesPollTimer = setTimeout(() => {
-                            this.modulesPollTimer = null;
+                    // Keep asking until the service sends the module list. Fast
+                    // retries first, then slower polling. Never stop on a timer,
+                    // so the list loads without pressing Refresh.
+                    this.modulesRetryCount += 1;
+                    const retryDelay = this.modulesRetryCount <= 20 ? 500 : 1500;
+                    if (this.modulesPollTimer) clearTimeout(this.modulesPollTimer);
+                    this.modulesPollTimer = setTimeout(() => {
+                        this.modulesPollTimer = null;
+                        if (!this.destroyed) {
                             this.send({ type: Events.GetModules });
-                        }, 500);
-                    }
+                        }
+                    }, retryDelay);
                     return;
                 }
 

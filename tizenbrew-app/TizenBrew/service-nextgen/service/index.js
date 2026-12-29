@@ -437,7 +437,7 @@ module.exports.onStart = function () {
         inDebug.appDebug = false;
         inDebug.rwiDebug = false;
 
-        // Safety watchdog: if debug attach never completes within 22s, reset to idle
+        // Safety watchdog: if debug attach never completes within 26s, reset to idle
         debugSession.watchdogTimer = setTimeout(() => {
             if (debugSession.id === sessionId && debugSession.state !== 'attached') {
                 logBus.log('ERROR', 'debug', 'Debug relaunch watchdog expired, resetting session state');
@@ -448,7 +448,7 @@ module.exports.onStart = function () {
                 inDebug.rwiDebug = false;
                 debugSession.watchdogTimer = null;
             }
-        }, 22000);
+        }, 26000);
 
         let triggered = false;
         const triggerLaunch = (delayMs) => {
@@ -464,17 +464,19 @@ module.exports.onStart = function () {
             }, delayMs);
         };
 
-        // Best signal: wait until the exiting UI closes its WebSocket, then wait 650ms for Tizen app teardown
+        // Best signal: wait until the exiting UI closes its WebSocket, then wait
+        // 1500ms for Tizen app teardown. If the old copy is still closing when the
+        // debug copy starts, it can close the new copy too.
         if (ws && typeof ws.once === 'function') {
             ws.once('close', () => {
-                triggerLaunch(650);
+                triggerLaunch(1500);
             });
         }
 
         // Fallback if WS close frame is delayed or missed
         debugSession.relaunchTimer = setTimeout(() => {
-            triggerLaunch(350);
-        }, 1400);
+            triggerLaunch(1500);
+        }, 2000);
     }
 
     function drainQueuedEvents(wsConn) {
